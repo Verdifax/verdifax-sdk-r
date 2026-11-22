@@ -29,7 +29,16 @@
   "run.refused", "run.halted", "run.failed", "policy.changed", "signoff.recorded",
   "approver.registered", "approver.revoked", "key.created", "key.revoked",
   "run.published", "run.unpublished", "chain.gap", "run.sealed", "chain.interrupted",
-  "account.changed", "run.deleted"
+  "account.changed", "run.deleted",
+  # Round 64, each emitted only for an account that turned its feature on:
+  # an account stop placed or lifted (verdifax.account-stop.v1), a setup
+  # change a policy watches (verdifax.setup-change.v1), a policy's review
+  # date passed (verdifax.policy-review-due.v1), a response target passed,
+  # and a sign-off refused during a stop (verdifax.signoff-refusal.v1). A
+  # feed is read the same way whatever its kinds: an SDK passes a kind it
+  # does not know through unchanged.
+  "account.stopped", "account.resumed", "setup.changed", "review.due",
+  "signoff.target_passed", "signoff.refused"
 )
 .SIGNAL_PAGE_MAX <- 500L
 .SIGNAL_WAIT_MAX_SEC <- 25L
@@ -186,6 +195,49 @@
 #'   `request_key.cleared` with an empty `value`, decided by `"owner"` and
 #'   approved the same way over the empty key; a clear Verdifax decides
 #'   carries no approval.
+#'
+#'   Round 64 kinds, each emitted only for an account that turned its
+#'   feature on, need `verdifax-verify` v0.38.0 or later. An
+#'   `account.stopped` or `account.resumed` entry is a
+#'   `verdifax.account-stop.v1` record: `format`, `action` (`"stop"` or
+#'   `"resume"`), `decided_by` (`"owner"` or `"verdifax_admin"`), `key_id`
+#'   when an account key asked, `scope` (`signoffs`, `webhooks`) on a stop,
+#'   `reason_sha256` when a reason was sent, `runs_in_progress`,
+#'   `lifts_sequence` on a resume, `owner_signature` or the `unsigned`
+#'   statement, `changed_at`, `signal`, `account_stop_hash` and `anchor`. A
+#'   `setup.changed` entry is a `verdifax.setup-change.v1` record: `format`,
+#'   `run_id`, `record_kind`, `record_hash`, `scope`, `activation_hash`,
+#'   `fields`, `previous_setup_hash`, `setup_hash`, `setup` (the watched
+#'   values under `declared_by_caller`, what the request declared, and
+#'   `attested_by_verdifax`, what Verdifax's AI review stated about itself),
+#'   `changed_at`, `signal`, `setup_change_hash` and `anchor`; it states
+#'   what was declared, never which model ran. A `review.due` entry is a
+#'   `verdifax.policy-review-due.v1` record: `format`, `chain_id`,
+#'   `activation_sequence`, `activation_hash`, `document_hash`,
+#'   `activated_at`, `review_by` or `interval_days`, `due_at`, `statement`,
+#'   `stated_at`, `signal`, `review_due_hash` and `anchor`. A
+#'   `signoff.refused` entry is a `verdifax.signoff-refusal.v1` record: the
+#'   sign-off exactly as the approver signed it (`chain_id`,
+#'   `previous_signoff_hash`, `target`, `decision`, `note_hash`,
+#'   `approver_key`, `approver_id`, `signature`, `signed_at`, `nonce`), the
+#'   `stop_sequence` of the stop that refused it, `reason_code`
+#'   (`"ACCOUNT_STOPPED"`), `refused_at`, `signal`, `signoff_refusal_hash`
+#'   and `anchor`; it is not a sign-off. A `signoff.target_passed` entry is
+#'   a `verdifax.signoff-target-passed.v1` record: `format`, `result_kind`
+#'   (`"record"` or `"receipt"`), `run_id`, `result_sequence`,
+#'   `result_hash`, `source` (where the target was declared), `within`,
+#'   `compare`, `notice`, `start_basis`, `start`, `deadline`, `statement`
+#'   (that no sign-off of the kind the target compares was on the public log
+#'   by the deadline), `stated_at`, `signal`, `target_passed_hash` and
+#'   `anchor`; it states a time passed, never that anyone was late. While
+#'   the policy in force watches the setup, a `run.sealed` entry, and a
+#'   refused run's receipt context, also carry `setup_hash`, the run's setup
+#'   fingerprint. Where the policy seals a response target, a `run.sealed`
+#'   entry carries `signoff_target` and a receipt context `response_target`,
+#'   each `within` (seconds), `compare` (`"first_signoff"`,
+#'   `"first_approval"` or `"decision_in_force"`) and `notice` (`"event"`,
+#'   `"head"` or `"both"`). Any kind this version does not know is passed
+#'   through unchanged.
 #'
 #'   When the page reaches the feed's end it also holds `head`, Verdifax's
 #'   statement of the feed's highest event: `format`
@@ -836,7 +888,9 @@ verdifax_get_failure_receipt <- function(client, run_id) {
 #' `run.sealed` event is its own sealed record, so the feed keeps its entry
 #' when the run's record is deleted. A `run.sealed` or `run.deleted` event
 #' whose entry names no run, a positive whole number, stops with an error;
-#' every other kind is passed over. The shared vector
+#' every other kind is passed over, the round 64 kinds included: a
+#' `signoff.refused` entry, a sign-off refused during an account stop, is
+#' never an approval. The shared vector
 #' `sdk-pending-signoffs-vector.json` holds the four SDKs to this rule.
 #' Pass the account's feed from its start, or a page that includes each
 #' run's sign-offs and deletion, so a sign-off or deletion recorded later is

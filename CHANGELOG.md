@@ -1,3 +1,29 @@
+# verdifax 1.17.0
+
+## Round 64, part 1: data use, the declared client, the new feed kinds, the account stop and the tool allowlist
+
+Each needs a server whose round 64 release setting is on, and `verdifax-verify` v0.38.0 or later to read what it seals. An account that turns nothing on sees nothing change.
+
+* `policy_context$data_use` is your declaration, in your own short codes, of the data use a decision rests on: `purpose` and `basis` (required), `categories` (an unnamed list of at most 20 distinct codes) and an optional `reference`. `verdifax_validate_data_use()` checks it the way the server does, and every run function calls it before sending. Verdifax seals the declaration as made and does not check it.
+* `verdifax_hmac_sha256_reference(key, id)` computes the reference on your own machine, `"hmac-sha256:"` and the HMAC-SHA256 of the identifier under a secret key of at least 32 raw bytes, so the identifier itself is never sent.
+* `attested_context` takes `client_name` and `client_version`, the AI assistant's own declared name and version, each at most 128 bytes of printable ASCII, sealed as declared, not verified.
+* The feed kinds `account.stopped`, `account.resumed`, `setup.changed`, `review.due`, `signoff.target_passed` and `signoff.refused` are listed and a webhook may name them. Their records (`verdifax.account-stop.v1`, `verdifax.setup-change.v1`, `verdifax.policy-review-due.v1`, `verdifax.signoff-refusal.v1`) and `setup_hash` on `run.sealed` entries and receipt contexts are documented in `verdifax_get_signals()`. `verdifax_pending_signoffs()` passes over them, and a refused sign-off is never an approval. A kind this version does not know is still passed through unchanged.
+* `verdifax_stop_account()`, `verdifax_resume_account()` and `verdifax_get_account_stop()` (owner key) place, lift and read the owner's stop; `verdifax_admin_stop_account()` and `verdifax_admin_resume_account()` (admin key) place and lift Verdifax's own. A stop is signed by the owner key's request key over `verdifax_account_stop_subject()` unless `unsigned = TRUE`, which the record seals as the server's word; a resume is always signed. Each call checks the sealed record against what was sent.
+* `verdifax_set_account_setting()` takes `"verdifax-stop"`, which allows or blocks Verdifax's own stop, signed over `setting.verdifax_stop`.
+* A sign-off refused because a stop that refuses sign-offs stands stops `verdifax_sign_off()` with an error of class `verdifax_signoff_refused`, holding `signoff_refusal`, the sealed refusal record, and `record_hash`, once the record is checked to keep the signature and nonce sent. Every other HTTP 409 stops as before.
+* `verdifax_create_account_key()` takes `allowed_tools`, the tool allowlist the owner grants a member key, refused before sending when it names an owner power, an approver key or an unknown tool, and checked against the sealed, sorted list in the answer. `verdifax_get_allowed_tools()` reads a key's allowlist from the `X-Verdifax-Allowed-Tools` header of `GET /stats`.
+* The shared vectors `sdk-data-use-vector.json` and `sdk-account-stop-vector.json` hold the four SDKs and the server to the same answers, and tests here read both.
+* The user agent is `verdifax-r/1.17.0`.
+
+## Round 64, part 2: the board summary, the response-time report and the rule in force
+
+* `verdifax_create_summary(client, from, to)` (owner key) asks the server to seal a summary of a period of the account's feed, `verdifax.period-summary.v1`, counted from the feed alone up to a feed head on the public log; the server answers HTTP 201 for a new summary, and 200 with `reused` `TRUE` for the one already sealed for that period over the same feed. The call stops when the answer is not a sealed summary with a positive `id`. `verdifax_list_summaries(client, limit = NULL)` lists them, `verdifax_get_summary(client, id)` returns one as the exact text sealed, and `verdifax_download_summary_report(client, id)` the PDF's bytes, checked to be a PDF.
+* `verdifax_get_response_times(client, from, to, target = NULL, pack = FALSE)` (owner key) returns `verdifax.response-times.v1` as the exact text, with the feed it was computed from when `pack = TRUE`; `target` is a whole number of seconds from 1 to 31622400, refused before sending otherwise.
+* This package fetches these documents and never recounts them; `verdifax-verify` recounts them from the feed. The figures count what the feed holds, a registered approver key that signed approve, and judge nothing.
+* `verdifax_get_signals()` documents the `verdifax.signoff-target-passed.v1` record of a `signoff.target_passed` event, `signoff_target` on a `run.sealed` entry and `response_target` on a receipt context.
+* `verdifax_rule_in_force(document, policy_history = NULL)` names the policy change each decision in a record bundle or receipt answer was made under, the account's first; for a refusal for missing fields that names none it needs the policy history, and finds the change in force at its clock, compared to the nanosecond. It makes no request.
+* The shared vectors `sdk-board-summary-vector.json` (answers built by the server's own code) and `sdk-rule-in-force-vector.json` hold the four SDKs to the same answers, and tests here read both.
+
 # verdifax 1.16.0
 
 ## Webhook changes signed by the owner and sealed in the feed

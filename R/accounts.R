@@ -20,8 +20,22 @@
 # Each owner setting's route name and the change name its signature covers.
 .OWNER_SETTING_CHANGES <- c(
   "owner-replacement" = "setting.owner_replacement",
-  "verdifax-deletion" = "setting.verdifax_deletion"
+  "verdifax-deletion" = "setting.verdifax_deletion",
+  # Round 64: whether Verdifax may place its own stop on the account.
+  "verdifax-stop" = "setting.verdifax_stop"
 )
+# The tools an owner may grant a member key (round 64): the verdifax-mcp tool
+# names and the stop permission. The names in .NEVER_GRANTED are refused with
+# the reason: the owner's powers and an approver's sign-off stay with them.
+.AGENT_TOOLS <- c(
+  "verify_record", "verify_feed", "get_record", "list_records", "read_feed",
+  "list_pending_signoffs", "get_signoffs", "test_policy", "seal_decision", "prepare_signoff"
+)
+.STOP_PERMISSION <- "account_stop"
+.NEVER_GRANTED <- c(
+  "account_resume", "resume", "owner", "manage_keys", "manage_policy", "approver", "sign_off", "signoff"
+)
+.ALLOWED_TOOLS_HEADER <- "X-Verdifax-Allowed-Tools"
 .OWNER_SETTING_VALUES <- c("allowed", "blocked")
 .RUN_DELETED_CHANGE <- "run.deleted"
 .OWNER_CHANGE_UNSIGNED <- paste0(
@@ -179,15 +193,18 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #' Calls `PUT /account/settings/{setting}` with the account's owner key.
 #' `"owner-replacement"` decides whether Verdifax may replace a lost owner
 #' key and, from verifier v0.35.0's server release on, clear the owner key's
-#' request key, and `"verdifax-deletion"` whether Verdifax may delete the account's
-#' records. While a setting is `"blocked"`, the server refuses that change,
+#' request key, `"verdifax-deletion"` whether Verdifax may delete the account's
+#' records, and `"verdifax-stop"` (round 64, verifier v0.38.0) whether
+#' Verdifax may place its own stop on the account; `verdifax_get_account_stop()`
+#' shows it as `verdifax_stop`. While a setting is `"blocked"`, the server refuses that change,
 #' and `verdifax-verify --signals` fails a feed that shows one after the
 #' block.
 #'
 #' The client's request key, registered with
 #' `verdifax_register_account_request_key()`, signs the change, over
 #' `verdifax.owner-change-signature.v1`, the account's label, the change
-#' (`setting.owner_replacement` or `setting.verdifax_deletion`), the value,
+#' (`setting.owner_replacement`, `setting.verdifax_deletion` or
+#' `setting.verdifax_stop`), the value,
 #' the time and a fresh nonce. Verdifax never holds that key, so it cannot
 #' make an owner's change. The server refuses an unsigned change, so a
 #' client without a `signing_key` is refused before any request. The change
@@ -197,8 +214,8 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #' @param client A client handle from `verdifax_client()`, holding the
 #'   account's owner key as `api_key` and constructed with the `signing_key`
 #'   registered as its request key.
-#' @param setting `"owner-replacement"` or `"verdifax-deletion"`. Anything
-#'   else is refused before sending.
+#' @param setting `"owner-replacement"`, `"verdifax-deletion"` or
+#'   `"verdifax-stop"`. Anything else is refused before sending.
 #' @param value `"allowed"` or `"blocked"`. Anything else is refused before
 #'   sending.
 #' @param account_id Optional account label the signature covers, for
@@ -218,7 +235,7 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 verdifax_set_account_setting <- function(client, setting, value, account_id = NULL) {
   if (!is.character(setting) || length(setting) != 1 || is.na(setting) ||
       !setting %in% names(.OWNER_SETTING_CHANGES)) {
-    stop("setting must be \"owner-replacement\" or \"verdifax-deletion\"", call. = FALSE)
+    stop("setting must be \"owner-replacement\", \"verdifax-deletion\" or \"verdifax-stop\"", call. = FALSE)
   }
   if (!is.character(value) || length(value) != 1 || is.na(value) ||
       !value %in% .OWNER_SETTING_VALUES) {
@@ -251,16 +268,91 @@ verdifax_set_account_setting <- function(client, setting, value, account_id = NU
 #' @param name The key's name, a single non-empty string.
 #' @param expires_at Optional expiry, an RFC 3339 time or a `YYYY-MM-DD`
 #'   date.
+#' @param allowed_tools Optional tool allowlist the owner grants the key
+#'   (round 64): a character vector of distinct names from the verdifax-mcp
+#'   tools (`"verify_record"`, `"verify_feed"`, `"get_record"`,
+#'   `"list_records"`, `"read_feed"`, `"list_pending_signoffs"`,
+#'   `"get_signoffs"`, `"test_policy"`, `"seal_decision"`,
+#'   `"prepare_signoff"`) and `"account_stop"`, which lets the key place the
+#'   owner's stop and never lift one. Owner powers and approver keys can
+#'   never be granted. The server seals the list, sorted, in the key's
+#'   `key.created` record and refuses the key (HTTP 403) on every route
+#'   outside its tools. `NULL` makes the key exactly as before. Accepted by
+#'   a server whose round 64 release setting is on.
 #'
 #' @return Parsed API response list with `ok`, `id`, `name`, `account_id`,
 #'   `owner` (`FALSE` for a member key), `tier`, `created_at`, `secret`,
-#'   `request_key_required` and `hint`. It holds the secret once.
+#'   `request_key_required` and `hint`, and `allowed_tools` when one was
+#'   granted. It holds the secret once. The call stops with an error when
+#'   the answer's `allowed_tools` is not the list sent, sorted.
 #'
 #' @export
-verdifax_create_account_key <- function(client, name, expires_at = NULL) {
+verdifax_create_account_key <- function(client, name, expires_at = NULL, allowed_tools = NULL) {
   body <- list(name = .account_string(name, "name", required = TRUE))
   body$expires_at <- .account_string(expires_at, "expires_at")
-  .send(client, "POST", .ACCOUNT_KEYS_PATH, body)
+  tools <- .allowed_tools(allowed_tools)
+  if (!is.null(tools)) {
+    body$allowed_tools <- as.list(tools)
+  }
+  result <- .send(client, "POST", .ACCOUNT_KEYS_PATH, body)
+  if (!is.null(tools)) {
+    got <- result[["allowed_tools"]]
+    sealed <- sort(tools, method = "radix")
+    if (!is.list(got) || !identical(vapply(got, function(x) if (is.character(x) && length(x) == 1) x else NA_character_,
+                                           character(1)), sealed)) {
+      stop("the server returned another allowed_tools than the list sent, sorted", call. = FALSE)
+    }
+  }
+  result
+}
+
+# An allowlist checked as the server checks it, or NULL for none.
+.allowed_tools <- function(tools) {
+  if (is.null(tools)) {
+    return(NULL)
+  }
+  if (is.list(tools) && is.null(names(tools)) && all(vapply(tools, function(x) is.character(x) && length(x) == 1, logical(1)))) {
+    tools <- unlist(tools)
+  }
+  if (!is.character(tools) || length(tools) == 0 || anyNA(tools)) {
+    stop("allowed_tools must name one or more tools, or be NULL", call. = FALSE)
+  }
+  for (tool in tools) {
+    if (tool %in% .NEVER_GRANTED) {
+      stop("allowed_tools: \"", tool, "\" can never be granted: owner powers, lifting a stop and ",
+           "approver keys stay with the owner and the approvers", call. = FALSE)
+    }
+    if (!tool %in% c(.AGENT_TOOLS, .STOP_PERMISSION)) {
+      stop("allowed_tools: \"", tool, "\" is not a tool; the tools are ", paste(.AGENT_TOOLS, collapse = ", "),
+           ", and the stop permission is ", .STOP_PERMISSION, call. = FALSE)
+    }
+  }
+  if (anyDuplicated(tools) > 0) {
+    stop("allowed_tools names a tool twice", call. = FALSE)
+  }
+  as.vector(tools)
+}
+
+#' The tool allowlist the client's key holds.
+#'
+#' Calls `GET /stats` and reads its `X-Verdifax-Allowed-Tools` header
+#' (round 64): the tools the key's owner granted it, comma-separated. A key
+#' with no allowlist gets no header.
+#'
+#' @inheritParams verdifax_health
+#'
+#' @return A character vector of tool names, or `NULL` when the key has no
+#'   allowlist. A non-2xx answer stops as `verdifax_get_stats()` does.
+#'
+#' @export
+verdifax_get_allowed_tools <- function(client) {
+  resp <- httr2::req_perform(.get(client, "/stats"))
+  header <- httr2::resp_header(resp, .ALLOWED_TOOLS_HEADER)
+  if (is.null(header)) {
+    return(NULL)
+  }
+  tools <- trimws(strsplit(header, ",", fixed = TRUE)[[1]])
+  tools[nzchar(tools)]
 }
 
 #' List the keys in the owner key's account, without their secrets.

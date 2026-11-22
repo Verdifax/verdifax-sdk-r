@@ -516,24 +516,29 @@ test_that("account.changed and run.deleted are signal kinds a webhook takes", {
 })
 
 # Where the server's source is present, as in the Verdifax workspace, the
-# SDK's kinds are the server's, in its order.
-test_that("the signal kinds are the server's SignalKinds", {
+# SDK's kinds are the server's, in its order: SignalKinds, then the round 64
+# kinds the server keeps apart in StagedSignalKinds.
+test_that("the signal kinds are the server's SignalKinds and StagedSignalKinds", {
   source <- file.path(
     testthat::test_path(), "..", "..", "..", "verdifax-orchestrator", "internal", "artifacts", "signal.go"
   )
   skip_if_not(file.exists(source), "the orchestrator source is not beside this repository")
   text <- paste(readLines(source, warn = FALSE), collapse = "\n")
-  constants <- regmatches(text, gregexpr("Signal[A-Za-z]+ *= *\"[a-z.]+\"", text))[[1]]
-  values <- stats::setNames(sub(".*\"([a-z.]+)\"", "\\1", constants), sub(" *=.*", "", constants))
+  constants <- regmatches(text, gregexpr("Signal[A-Za-z]+ *= *\"[a-z._]+\"", text))[[1]]
+  values <- stats::setNames(sub(".*\"([a-z._]+)\"", "\\1", constants), sub(" *=.*", "", constants))
   others <- list.files(dirname(source), pattern = "\\.go$", full.names = TRUE)
   for (file in others[!grepl("_test\\.go$", others)]) {
     more <- paste(readLines(file, warn = FALSE), collapse = "\n")
-    found <- regmatches(more, gregexpr("Signal[A-Za-z]+ *= *\"[a-z.]+\"", more))[[1]]
-    values[sub(" *=.*", "", found)] <- sub(".*\"([a-z.]+)\"", "\\1", found)
+    found <- regmatches(more, gregexpr("Signal[A-Za-z]+ *= *\"[a-z._]+\"", more))[[1]]
+    values[sub(" *=.*", "", found)] <- sub(".*\"([a-z._]+)\"", "\\1", found)
   }
-  list_text <- regmatches(text, regexpr("var SignalKinds = \\[\\]string\\{[^}]*\\}", text))
-  names_in_order <- regmatches(list_text, gregexpr("Signal[A-Za-z]+", list_text))[[1]]
-  names_in_order <- setdiff(names_in_order, "SignalKinds")
+  names_in_order <- character(0)
+  for (list_name in c("SignalKinds", "StagedSignalKinds")) {
+    list_text <- regmatches(text, regexpr(paste0("var ", list_name, " = \\[\\]string\\{[^}]*\\}"), text))
+    expect_length(list_text, 1)
+    found <- regmatches(list_text, gregexpr("Signal[A-Za-z]+", list_text))[[1]]
+    names_in_order <- c(names_in_order, setdiff(found, c(list_name, "SignalKinds")))
+  }
   expect_identical(verdifax:::.SIGNAL_KINDS, unname(values[names_in_order]))
 })
 

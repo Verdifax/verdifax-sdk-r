@@ -8,8 +8,16 @@
 
 .POLICY_CONTEXT_FIELDS <- c(
   "actor_type", "mfa_satisfied", "session_age_seconds",
-  "object_type", "object_id", "classification", "data_quality"
+  "object_type", "object_id", "classification", "data_quality", "data_use"
 )
+# A data-use declaration (round 64): the customer's own short codes, as the
+# server checks them (tests/testthat/sdk-data-use-vector.json). \z, not $,
+# ends each pattern, so a final newline is refused.
+.DATA_USE_FIELDS <- c("purpose", "basis", "categories", "reference")
+.DATA_USE_CODE <- "^[a-z0-9][a-z0-9._:-]{0,63}\\z"
+.DATA_USE_REFERENCE <- "^hmac-sha256:[0-9a-f]{64}\\z"
+.DATA_USE_CATEGORIES_MAX <- 20L
+.HMAC_REFERENCE_KEY_MIN_BYTES <- 32L
 .DATA_QUALITY_FIELDS <- c("source", "as_of", "checks")
 .DATA_CHECK_FIELDS <- c("name", "result")
 .DATA_CHECK_RESULTS <- c("pass", "fail", "warn")
@@ -210,6 +218,112 @@
   block
 }
 
+# A single string matching a data-use pattern, ASCII only.
+.data_use_matches <- function(value, pattern) {
+  is.character(value) && length(value) == 1 && !is.na(value) &&
+    all(as.integer(charToRaw(value)) < 0x80) && grepl(pattern, value, perl = TRUE)
+}
+
+#' Check a data-use declaration the way the server checks it.
+#'
+#' A data-use declaration is the customer's own statement, in its own short
+#' codes, of the data use a decision rests on: `purpose`, `basis`, optional
+#' `categories` and an optional keyed `reference`. Send it as
+#' `policy_context$data_use`. Verdifax seals the declaration as made, in the
+#' policy inputs and in its own `data_use` field of the run's record or
+#' receipt, and a rule's `data_use` condition can test it. Verdifax does not
+#' check it, and sealing it says nothing about whether it is right. Reading
+#' it needs `verdifax-verify` v0.38.0 or later.
+#'
+#' A code is lowercase letters, digits, dots, underscores, colons and
+#' hyphens, starting with a letter or digit, at most 64 characters, so no
+#' space or `@` can be written in one. The shared vector
+#' `sdk-data-use-vector.json` holds the four SDKs and the server to the same
+#' answers. This makes no request.
+#'
+#' @param value A named list: `purpose` and `basis`, each a code (required);
+#'   `categories`, an unnamed list of at most 20 distinct codes, such as
+#'   `list("claims", "contact")`; and `reference`, `"hmac-sha256:"` and 64
+#'   lowercase hex digits, as `verdifax_hmac_sha256_reference()` computes it,
+#'   or `""` for none. No other name is accepted.
+#'
+#' @return The declaration as it is sent, invisibly. Stops with an error
+#'   naming the first problem.
+#'
+#' @export
+verdifax_validate_data_use <- function(value) {
+  if (!is.list(value) || length(value) == 0 || is.null(names(value)) || any(!nzchar(names(value)))) {
+    stop("policy_context$data_use must be a named list with purpose and basis", call. = FALSE)
+  }
+  value <- .named_fields(value, .DATA_USE_FIELDS, "policy_context$data_use")
+  form <- "lowercase letters, digits, dots, underscores, colons and hyphens, starting with a letter or digit, at most 64 characters"
+  block <- list()
+  for (name in c("purpose", "basis")) {
+    if (is.null(value[[name]])) {
+      stop("policy_context$data_use$", name, " is required", call. = FALSE)
+    }
+    if (!.data_use_matches(value[[name]], .DATA_USE_CODE)) {
+      stop("policy_context$data_use$", name, " must be a code: ", form, call. = FALSE)
+    }
+    block[[name]] <- as.vector(value[[name]])
+  }
+  if (!is.null(value$categories)) {
+    categories <- value$categories
+    if (!is.list(categories) || !is.null(names(categories))) {
+      stop("policy_context$data_use$categories must be an unnamed list of codes", call. = FALSE)
+    }
+    if (length(categories) > .DATA_USE_CATEGORIES_MAX) {
+      stop("policy_context$data_use names more than ", .DATA_USE_CATEGORIES_MAX, " categories", call. = FALSE)
+    }
+    ok <- vapply(categories, .data_use_matches, logical(1), pattern = .DATA_USE_CODE)
+    if (!all(ok) || anyDuplicated(unlist(categories)) > 0) {
+      stop("policy_context$data_use$categories must be distinct codes: ", form, call. = FALSE)
+    }
+    block$categories <- lapply(categories, as.vector)
+  }
+  if (!is.null(value$reference)) {
+    reference <- value$reference
+    if (!is.character(reference) || length(reference) != 1 || is.na(reference) ||
+        (nzchar(reference) && !.data_use_matches(reference, .DATA_USE_REFERENCE))) {
+      stop(
+        "policy_context$data_use$reference must be \"hmac-sha256:\" and 64 lowercase hex digits, ",
+        "a keyed digest computed on your own machine (verdifax_hmac_sha256_reference())",
+        call. = FALSE
+      )
+    }
+    block$reference <- as.vector(reference)
+  }
+  invisible(block)
+}
+
+#' Compute a data-use reference on your own machine.
+#'
+#' Returns `"hmac-sha256:"` and the lowercase hex HMAC-SHA256 of `id`'s UTF-8
+#' bytes under `key`, for `policy_context$data_use$reference`. It is computed
+#' here, and only the digest is sent, so the identifier itself, such as a
+#' consent or contract number, never reaches Verdifax. Keep `key` secret on
+#' your own machines: anyone who holds it can test a guessed identifier
+#' against the digest. A keyed digest of an identifier can still be personal
+#' data. This makes no request. The shared vector `sdk-data-use-vector.json`
+#' holds the four SDKs to the same answers.
+#'
+#' @param key A raw vector of at least 32 bytes, your secret key.
+#' @param id The identifier, a single non-empty string.
+#'
+#' @return A single string, `"hmac-sha256:"` and 64 lowercase hex digits.
+#'
+#' @export
+verdifax_hmac_sha256_reference <- function(key, id) {
+  if (!is.raw(key) || length(key) < .HMAC_REFERENCE_KEY_MIN_BYTES) {
+    stop("key must be a raw vector of at least ", .HMAC_REFERENCE_KEY_MIN_BYTES, " bytes", call. = FALSE)
+  }
+  if (!is.character(id) || length(id) != 1 || is.na(id) || !nzchar(id) || !validUTF8(enc2utf8(id))) {
+    stop("id must be a single non-empty string", call. = FALSE)
+  }
+  mac <- openssl::sha256(.utf8_bytes(id), key = key)
+  paste0("hmac-sha256:", paste(as.character(unclass(mac)), collapse = ""))
+}
+
 # A value in actor_type, mfa_satisfied or session_age_seconds describes the
 # attested actor. Without one the server refuses it, because the rules would
 # read the zero value instead. FALSE and 0 are the zero values, so they pass.
@@ -252,7 +366,8 @@
       mfa_satisfied = .policy_flag(value, name),
       session_age_seconds = .policy_session_age(value),
       object_id = .policy_object_id(value),
-      data_quality = .policy_data_quality(value)
+      data_quality = .policy_data_quality(value),
+      data_use = verdifax_validate_data_use(value)
     )
   }
   if (.has_actor_values(block) && !isTRUE(attested)) {

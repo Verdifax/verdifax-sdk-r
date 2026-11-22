@@ -439,7 +439,14 @@ verdifax_get_newest_signoff <- function(client, as_owner = FALSE) {
 #'
 #' An HTTP 409 means the chain moved because another sign-off came first,
 #' or the target is not a result of this account with that digest; the
-#' call stops with the server's message and is not retried. The call also
+#' call stops with the server's message and is not retried. While a stop
+#' whose scope refuses sign-offs stands on the account (round 64), the
+#' server refuses the sign-off with HTTP 409, error code `ACCOUNT_STOPPED`,
+#' and seals the refusal in the feed as `signoff.refused`: the call stops
+#' with an error of class `verdifax_signoff_refused` (beside the httr2
+#' classes) holding `signoff_refusal`, the sealed
+#' `verdifax.signoff-refusal.v1` record, and `record_hash`, once the record
+#' is checked to keep the signature and nonce sent. The call also
 #' stops with an error when the record the server returns does not carry
 #' the signature, `approver_key`, `decision`, `previous_signoff_hash` and
 #' `target` that were sent.
@@ -479,8 +486,47 @@ verdifax_sign_off <- function(client, target, decision, approver_key, note = NUL
     stop("the server did not return newest_signoff_hash, so nothing was signed", call. = FALSE)
   }
   body <- .signoff_body(approver, chain_id, previous, target, decision, note_hash)
-  record <- .send(client, "POST", paste0(base, "/signoffs"), body)[["signoff"]]
+  record <- .send_signoff(client, paste0(base, "/signoffs"), body)[["signoff"]]
   .check_returned_signoff(record, body)
+}
+
+.SIGNOFF_REFUSAL_FORM <- "verdifax.signoff-refusal.v1"
+.STOP_REASON_CODE <- "ACCOUNT_STOPPED"
+
+# Sends a signed sign-off. A sign-off refused because a stop whose scope
+# refuses sign-offs stands (round 64) answers HTTP 409 with error_code
+# ACCOUNT_STOPPED and the sealed refusal; that error goes on with the class
+# verdifax_signoff_refused added and the refusal in `signoff_refusal` and
+# `record_hash`, once the refusal is checked to keep the sign-off sent.
+# Every other error goes on as before.
+.send_signoff <- function(client, path, body) {
+  req <- httr2::req_error(.build_request(client, path, body, method = "POST"), body = .error_detail)
+  tryCatch(
+    .perform(req),
+    httr2_http_409 = function(error) {
+      answer <- tryCatch(
+        jsonlite::fromJSON(httr2::resp_body_string(error$resp), simplifyVector = FALSE),
+        error = function(e) NULL
+      )
+      refusal <- if (is.list(answer)) answer[["signoff_refusal"]]
+      if (!is.list(answer) || !identical(answer[["error_code"]], .STOP_REASON_CODE) || !is.list(refusal)) {
+        stop(error)
+      }
+      if (!identical(refusal[["format"]], .SIGNOFF_REFUSAL_FORM) ||
+          !identical(refusal[["signature"]], body$signature) || !identical(refusal[["nonce"]], body$nonce)) {
+        stop(
+          "the server refused the sign-off with a refusal record that does not keep the signature ",
+          "and nonce that were sent",
+          call. = FALSE
+        )
+      }
+      error$signoff_refusal <- refusal
+      record_hash <- answer[["record_hash"]]
+      error$record_hash <- if (is.character(record_hash) && length(record_hash) == 1) record_hash
+      class(error) <- c("verdifax_signoff_refused", class(error))
+      stop(error)
+    }
+  )
 }
 
 #' The sign-offs on one run, oldest first.

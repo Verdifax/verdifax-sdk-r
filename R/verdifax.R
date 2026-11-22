@@ -50,12 +50,18 @@
   "causal_graph", "request_signature", "signed_request", "job",
   "policy_context", "expected_policy_hash"
 )
-# Every field of attested_context, for the same reason.
+# Every field of attested_context, for the same reason. client_name and
+# client_version (round 64) are the AI assistant's own declared name and
+# version, as an MCP client gives them: sealed as declared, not verified.
 .ATTESTED_CONTEXT_FIELDS <- c(
   "attested", "actor_id", "actor_role", "authorization_policy", "actor_signature",
   "model_provider", "model_name", "model_version", "model_temperature",
-  "prompt_hash", "decision_kind", "decision_result", "decision_note"
+  "prompt_hash", "decision_kind", "decision_result", "decision_note",
+  "client_name", "client_version"
 )
+# The most bytes a declared client name or version may hold, as the server
+# checks it (tests/testthat/sdk-data-use-vector.json, client_field).
+.CLIENT_FIELD_MAX_BYTES <- 128L
 .SIGNING_KEY_BYTES <- 32L
 .DEFAULT_MAX_RETRIES <- 3L
 .DEFAULT_RETRY_BASE_DELAY_SEC <- 0.2
@@ -417,8 +423,10 @@ verdifax_capture_environment <- function(declared_seeds = list(),
 #'   model and decision fields, recorded in the audit bundle: `actor_id`,
 #'   `actor_role`, `authorization_policy`, `actor_signature`,
 #'   `model_provider`, `model_name`, `model_version`, `model_temperature`,
-#'   `prompt_hash`, `decision_kind`, `decision_result` and `decision_note`.
-#'   Any other name is refused before sending. `attested` is set from
+#'   `prompt_hash`, `decision_kind`, `decision_result` and `decision_note`,
+#'   and `client_name` and `client_version`, the AI assistant's own declared
+#'   name and version (each at most 128 bytes of printable ASCII), sealed as
+#'   declared, not verified. Any other name is refused before sending. `attested` is set from
 #'   whether any other field has a value.
 #' @param request_substance Optional named list of prompt, output, cost,
 #'   latency and origin metadata, recorded as supplied. Leave out
@@ -1013,9 +1021,32 @@ verdifax_clear_request_key <- function(client) {
     )
   }
   context <- context[!vapply(context, is.null, logical(1))]
+  for (name in intersect(c("client_name", "client_version"), names(context))) {
+    .check_client_field(context[[name]], name)
+  }
   fields <- context[setdiff(names(context), "attested")]
   context$attested <- any(vapply(fields, .is_provided, logical(1)))
   context
+}
+
+# A declared client name or version, checked as the server checks it: at
+# most 128 bytes of printable ASCII (0x20 to 0x7e) with no leading or
+# trailing space. "" is a value left out.
+.check_client_field <- function(value, name) {
+  ok <- is.character(value) && length(value) == 1 && !is.na(value)
+  if (ok) {
+    bytes <- as.integer(charToRaw(value))
+    ok <- length(bytes) <= .CLIENT_FIELD_MAX_BYTES && all(bytes >= 0x20 & bytes <= 0x7e) &&
+      (length(bytes) == 0 || (bytes[1] != 0x20 && bytes[length(bytes)] != 0x20))
+  }
+  if (!ok) {
+    stop(
+      "attested_context$", name, " must be a single string of at most ", .CLIENT_FIELD_MAX_BYTES,
+      " bytes of printable ASCII with no leading or trailing space",
+      call. = FALSE
+    )
+  }
+  invisible(TRUE)
 }
 
 # The declared flag follows the fields in the same way. An empty vector

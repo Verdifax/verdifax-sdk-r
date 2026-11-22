@@ -9,3 +9,7 @@
 
 # Local environment
 .Renviron
+
+# testthat writes these after a failing run; they are never committed
+tests/testthat/_problems/
+tests/testthat/testthat-problems.rds
