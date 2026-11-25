@@ -1,3 +1,10 @@
+# verdifax 1.18.0
+
+The owner-reads setting.
+
+* `verdifax_set_account_setting()` takes `"owner-reads"`: while `"allowed"`, the owner key opens the record, receipts and reports of every run of its account; it is `"blocked"` until the owner allows it, so every account reads as it did. The change is signed by the owner key's request key over `setting.owner_reads` and sealed in the account's feed; `verdifax-verify` v0.40.0 reads it. `verdifax_get_account()` reports it as `owner_reads`. Needs the server that accepts it.
+* The user agent is `verdifax-r/1.18.0`.
+
 # verdifax 1.17.0
 
 ## Round 64, part 1: data use, the declared client, the new feed kinds, the account stop and the tool allowlist

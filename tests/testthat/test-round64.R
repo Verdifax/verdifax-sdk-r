@@ -446,6 +446,25 @@ test_that("set_account_setting signs verdifax-stop over setting.verdifax_stop", 
   expect_true(sodium::sig_verify(signed, jsonlite::base64_dec(signature$signature), jsonlite::base64_dec(.r64_public_key)))
 })
 
+test_that("set_account_setting signs owner-reads over setting.owner_reads", {
+  r64_need_sodium()
+  respond <- function(req) {
+    path <- httr2::url_parse(httr2::req_get_url(req))$path
+    body <- httr2::req_get_body(req)
+    if (path == "/account") return(r64_json(list(ok = TRUE, account_id = "account-7")))
+    r64_json(list(ok = TRUE, setting = "owner-reads", value = body$value, account_change = list(
+      format = "verdifax.account-change.v1", action = "setting.owner_reads", decided_by = "owner", value = body$value,
+      owner_signature = c(list(public_key = .r64_public_key), body$owner_signature))))
+  }
+  sent <- r64_capture(verdifax_set_account_setting(r64_client(TRUE), "owner-reads", "blocked"), respond)
+  expect_identical(sent[[2]]$path, "/account/settings/owner-reads")
+  signature <- sent[[2]]$body$owner_signature
+  fields <- lapply(list("verdifax.owner-change-signature.v1", "account-7", "setting.owner_reads", "blocked",
+                        signature$signed_at, signature$nonce), function(t) charToRaw(enc2utf8(t)))
+  signed <- Reduce(function(a, b) c(a, as.raw(0), b), fields)
+  expect_true(sodium::sig_verify(signed, jsonlite::base64_dec(signature$signature), jsonlite::base64_dec(.r64_public_key)))
+})
+
 
 # ── A sign-off refused during a stop ────────────────────────────────────────
 

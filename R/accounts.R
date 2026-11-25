@@ -22,7 +22,9 @@
   "owner-replacement" = "setting.owner_replacement",
   "verdifax-deletion" = "setting.verdifax_deletion",
   # Round 64: whether Verdifax may place its own stop on the account.
-  "verdifax-stop" = "setting.verdifax_stop"
+  "verdifax-stop" = "setting.verdifax_stop",
+  # Whether the owner key reads the account's records.
+  "owner-reads" = "setting.owner_reads"
 )
 # The tools an owner may grant a member key (round 64): the verdifax-mcp tool
 # names and the stop permission. The names in .NEVER_GRANTED are refused with
@@ -75,8 +77,8 @@
 #'   as `"account-7"`), `id`, `name`, `tier`, `created_at`, `member_keys`
 #'   and `owner_keys` (counts of keys not revoked), `chain_id`, the chain
 #'   of the account's policy changes, and the owner's two settings,
-#'   `owner_replacement` and `verdifax_deletion`, each `"allowed"` or
-#'   `"blocked"`, as `verdifax_set_account_setting()` sets them.
+#'   `owner_replacement` and `verdifax_deletion`, and `owner_reads`, each
+#'   `"allowed"` or `"blocked"`, as `verdifax_set_account_setting()` sets them.
 #'
 #' @export
 verdifax_get_account <- function(client) {
@@ -188,7 +190,7 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
   invisible(TRUE)
 }
 
-#' Allow or block a change Verdifax could make to the account.
+#' Set one of the owner's settings.
 #'
 #' Calls `PUT /account/settings/{setting}` with the account's owner key.
 #' `"owner-replacement"` decides whether Verdifax may replace a lost owner
@@ -196,15 +198,17 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #' request key, `"verdifax-deletion"` whether Verdifax may delete the account's
 #' records, and `"verdifax-stop"` (round 64, verifier v0.38.0) whether
 #' Verdifax may place its own stop on the account; `verdifax_get_account_stop()`
-#' shows it as `verdifax_stop`. While a setting is `"blocked"`, the server refuses that change,
+#' shows it as `verdifax_stop`. While one of these three is `"blocked"`, the server refuses that change,
 #' and `verdifax-verify --signals` fails a feed that shows one after the
-#' block.
+#' block. `"owner-reads"` decides whether the owner key reads the account's
+#' records: while `"allowed"` it opens the record, receipts and reports of every run of the
+#' account, and it is `"blocked"` until the owner allows it.
 #'
 #' The client's request key, registered with
 #' `verdifax_register_account_request_key()`, signs the change, over
 #' `verdifax.owner-change-signature.v1`, the account's label, the change
-#' (`setting.owner_replacement`, `setting.verdifax_deletion` or
-#' `setting.verdifax_stop`), the value,
+#' (`setting.owner_replacement`, `setting.verdifax_deletion`,
+#' `setting.verdifax_stop` or `setting.owner_reads`), the value,
 #' the time and a fresh nonce. Verdifax never holds that key, so it cannot
 #' make an owner's change. The server refuses an unsigned change, so a
 #' client without a `signing_key` is refused before any request. The change
@@ -214,8 +218,8 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #' @param client A client handle from `verdifax_client()`, holding the
 #'   account's owner key as `api_key` and constructed with the `signing_key`
 #'   registered as its request key.
-#' @param setting `"owner-replacement"`, `"verdifax-deletion"` or
-#'   `"verdifax-stop"`. Anything else is refused before sending.
+#' @param setting `"owner-replacement"`, `"verdifax-deletion"`,
+#'   `"verdifax-stop"` or `"owner-reads"`. Anything else is refused before sending.
 #' @param value `"allowed"` or `"blocked"`. Anything else is refused before
 #'   sending.
 #' @param account_id Optional account label the signature covers, for
@@ -235,7 +239,7 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 verdifax_set_account_setting <- function(client, setting, value, account_id = NULL) {
   if (!is.character(setting) || length(setting) != 1 || is.na(setting) ||
       !setting %in% names(.OWNER_SETTING_CHANGES)) {
-    stop("setting must be \"owner-replacement\", \"verdifax-deletion\" or \"verdifax-stop\"", call. = FALSE)
+    stop("setting must be \"owner-replacement\", \"verdifax-deletion\", \"verdifax-stop\" or \"owner-reads\"", call. = FALSE)
   }
   if (!is.character(value) || length(value) != 1 || is.na(value) ||
       !value %in% .OWNER_SETTING_VALUES) {
