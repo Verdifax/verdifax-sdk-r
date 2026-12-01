@@ -425,7 +425,7 @@ Every change to the account's policy must be signed by the owner key's request k
 
 The owner decides two settings, each `"allowed"` or `"blocked"`, which `verdifax_get_account()` returns as `owner_replacement` and `verdifax_deletion`. While `owner-replacement` is blocked, Verdifax cannot replace the account's owner key, and from verifier v0.35.0's server release on it cannot clear the owner key's request key either; while `verdifax-deletion` is blocked, Verdifax cannot delete the account's records. The owner can also delete one of the account's records itself.
 
-The `owner-reads` setting decides whether the owner key reads the account's records. While it is `allowed`, the owner key opens the record, receipts and reports of every run of the account; it is `blocked` until the owner allows it, and the change is signed and sealed as the others are.
+The `owner-reads` setting decides whether the owner key reads the account's records. While it is `allowed`, the owner key opens the record, receipts and reports of every run of the account, and the attestation receipts of every key of the account; it is `blocked` until the owner allows it, and the change is signed and sealed as the others are.
 
 ```r
 # The owner blocks both changes Verdifax could make. Each is signed by the

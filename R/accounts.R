@@ -202,7 +202,7 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #' and `verdifax-verify --signals` fails a feed that shows one after the
 #' block. `"owner-reads"` decides whether the owner key reads the account's
 #' records: while `"allowed"` it opens the record, receipts and reports of every run of the
-#' account, and it is `"blocked"` until the owner allows it.
+#' account and the attestation receipts of every key of the account, and it is `"blocked"` until the owner allows it.
 #'
 #' The client's request key, registered with
 #' `verdifax_register_account_request_key()`, signs the change, over
