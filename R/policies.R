@@ -52,7 +52,7 @@
 
 .policy_choice <- function(value, name, choices) {
   if (!is.character(value) || length(value) != 1 || is.na(value) || !value %in% choices) {
-    stop(
+    .invalid(
       "policy_context$", name, " must be one of ", paste(choices, collapse = ", "),
       call. = FALSE
     )
@@ -62,7 +62,7 @@
 
 .policy_flag <- function(value, name) {
   if (!is.logical(value) || length(value) != 1 || is.na(value)) {
-    stop("policy_context$", name, " must be TRUE or FALSE", call. = FALSE)
+    .invalid("policy_context$", name, " must be TRUE or FALSE", call. = FALSE)
   }
   as.vector(value)
 }
@@ -71,7 +71,7 @@
   valid <- is.numeric(value) && length(value) == 1 && !is.na(value) && is.finite(value) &&
     value >= 0 && value == floor(value) && value <= .POLICY_MAX_SESSION_AGE
   if (!valid) {
-    stop(
+    .invalid(
       "policy_context$session_age_seconds must be a whole number of seconds, not negative",
       call. = FALSE
     )
@@ -81,14 +81,14 @@
 
 .policy_object_id <- function(value) {
   if (!is.character(value) || length(value) != 1 || is.na(value)) {
-    stop("policy_context$object_id must be a single string", call. = FALSE)
+    .invalid("policy_context$object_id must be a single string", call. = FALSE)
   }
   text <- enc2utf8(as.vector(value))
   if (!validUTF8(text)) {
-    stop("policy_context$object_id is not valid UTF-8", call. = FALSE)
+    .invalid("policy_context$object_id is not valid UTF-8", call. = FALSE)
   }
   if (nchar(text, type = "bytes") > .POLICY_OBJECT_ID_MAX_BYTES) {
-    stop(
+    .invalid(
       "policy_context$object_id is longer than ", .POLICY_OBJECT_ID_MAX_BYTES, " bytes",
       call. = FALSE
     )
@@ -121,11 +121,11 @@
 
 .data_text <- function(value, what) {
   if (!is.character(value) || length(value) != 1 || is.na(value)) {
-    stop("policy_context$data_quality$", what, " must be a single string", call. = FALSE)
+    .invalid("policy_context$data_quality$", what, " must be a single string", call. = FALSE)
   }
   text <- enc2utf8(as.vector(value))
   if (!validUTF8(text)) {
-    stop("policy_context$data_quality$", what, " is not valid UTF-8", call. = FALSE)
+    .invalid("policy_context$data_quality$", what, " is not valid UTF-8", call. = FALSE)
   }
   text
 }
@@ -133,14 +133,14 @@
 .named_fields <- function(value, known, what) {
   if (!is.list(value) || (length(value) > 0 &&
       (is.null(names(value)) || any(!nzchar(names(value)))))) {
-    stop(what, " must be a named list", call. = FALSE)
+    .invalid(what, " must be a named list", call. = FALSE)
   }
   unknown <- setdiff(names(value), known)
   if (length(unknown) > 0) {
-    stop(what, " has an unknown field: ", paste(unknown, collapse = ", "), call. = FALSE)
+    .invalid(what, " has an unknown field: ", paste(unknown, collapse = ", "), call. = FALSE)
   }
   if (anyDuplicated(names(value)) > 0) {
-    stop(what, " names a field twice", call. = FALSE)
+    .invalid(what, " names a field twice", call. = FALSE)
   }
   value[!vapply(value, is.null, logical(1))]
 }
@@ -149,11 +149,12 @@
 # the data came from, the time it describes and the checks run on it.
 .policy_data_quality <- function(value) {
   value <- .named_fields(value, .DATA_QUALITY_FIELDS, "policy_context$data_quality")
-  block <- list()
+  # Named, so an empty declaration is sent as the object {}, not as [].
+  block <- .json_object(list())
   if (!is.null(value$source)) {
     source <- .data_text(value$source, "source")
     if (nchar(source, type = "bytes") > .DATA_SOURCE_MAX_BYTES) {
-      stop(
+      .invalid(
         "policy_context$data_quality$source is longer than ", .DATA_SOURCE_MAX_BYTES, " bytes",
         call. = FALSE
       )
@@ -163,7 +164,7 @@
   if (!is.null(value$as_of)) {
     as_of <- .data_text(value$as_of, "as_of")
     if (nzchar(as_of) && !.valid_as_of(as_of)) {
-      stop(
+      .invalid(
         "policy_context$data_quality$as_of must be a time of the form ",
         "2026-11-11T09:00:00Z or 2026-11-11T09:00:00+05:30",
         call. = FALSE
@@ -174,13 +175,13 @@
   if (!is.null(value$checks)) {
     checks <- value$checks
     if (!is.list(checks) || !is.null(names(checks))) {
-      stop(
+      .invalid(
         "policy_context$data_quality$checks must be an unnamed list of checks",
         call. = FALSE
       )
     }
     if (length(checks) > .DATA_CHECKS_MAX) {
-      stop(
+      .invalid(
         "policy_context$data_quality names more than ", .DATA_CHECKS_MAX, " checks",
         call. = FALSE
       )
@@ -197,7 +198,7 @@
           nchar(name, type = "bytes") <= .DATA_CHECK_NAME_MAX_BYTES && !name %in% seen
       }
       if (!named) {
-        stop(
+        .invalid(
           "each policy_context$data_quality check needs a distinct name of at most ",
           .DATA_CHECK_NAME_MAX_BYTES, " bytes",
           call. = FALSE
@@ -207,7 +208,7 @@
       result <- check$result
       if (!is.character(result) || length(result) != 1 || is.na(result) ||
           !result %in% .DATA_CHECK_RESULTS) {
-        stop(
+        .invalid(
           "policy_context$data_quality check ", name, " has a result that is not pass, fail or warn",
           call. = FALSE
         )
@@ -253,31 +254,31 @@
 #' @export
 verdifax_validate_data_use <- function(value) {
   if (!is.list(value) || length(value) == 0 || is.null(names(value)) || any(!nzchar(names(value)))) {
-    stop("policy_context$data_use must be a named list with purpose and basis", call. = FALSE)
+    .invalid("policy_context$data_use must be a named list with purpose and basis", call. = FALSE)
   }
   value <- .named_fields(value, .DATA_USE_FIELDS, "policy_context$data_use")
   form <- "lowercase letters, digits, dots, underscores, colons and hyphens, starting with a letter or digit, at most 64 characters"
   block <- list()
   for (name in c("purpose", "basis")) {
     if (is.null(value[[name]])) {
-      stop("policy_context$data_use$", name, " is required", call. = FALSE)
+      .invalid("policy_context$data_use$", name, " is required", call. = FALSE)
     }
     if (!.data_use_matches(value[[name]], .DATA_USE_CODE)) {
-      stop("policy_context$data_use$", name, " must be a code: ", form, call. = FALSE)
+      .invalid("policy_context$data_use$", name, " must be a code: ", form, call. = FALSE)
     }
     block[[name]] <- as.vector(value[[name]])
   }
   if (!is.null(value$categories)) {
     categories <- value$categories
     if (!is.list(categories) || !is.null(names(categories))) {
-      stop("policy_context$data_use$categories must be an unnamed list of codes", call. = FALSE)
+      .invalid("policy_context$data_use$categories must be an unnamed list of codes", call. = FALSE)
     }
     if (length(categories) > .DATA_USE_CATEGORIES_MAX) {
-      stop("policy_context$data_use names more than ", .DATA_USE_CATEGORIES_MAX, " categories", call. = FALSE)
+      .invalid("policy_context$data_use names more than ", .DATA_USE_CATEGORIES_MAX, " categories", call. = FALSE)
     }
     ok <- vapply(categories, .data_use_matches, logical(1), pattern = .DATA_USE_CODE)
     if (!all(ok) || anyDuplicated(unlist(categories)) > 0) {
-      stop("policy_context$data_use$categories must be distinct codes: ", form, call. = FALSE)
+      .invalid("policy_context$data_use$categories must be distinct codes: ", form, call. = FALSE)
     }
     block$categories <- lapply(categories, as.vector)
   }
@@ -285,7 +286,7 @@ verdifax_validate_data_use <- function(value) {
     reference <- value$reference
     if (!is.character(reference) || length(reference) != 1 || is.na(reference) ||
         (nzchar(reference) && !.data_use_matches(reference, .DATA_USE_REFERENCE))) {
-      stop(
+      .invalid(
         "policy_context$data_use$reference must be \"hmac-sha256:\" and 64 lowercase hex digits, ",
         "a keyed digest computed on your own machine (verdifax_hmac_sha256_reference())",
         call. = FALSE
@@ -315,10 +316,10 @@ verdifax_validate_data_use <- function(value) {
 #' @export
 verdifax_hmac_sha256_reference <- function(key, id) {
   if (!is.raw(key) || length(key) < .HMAC_REFERENCE_KEY_MIN_BYTES) {
-    stop("key must be a raw vector of at least ", .HMAC_REFERENCE_KEY_MIN_BYTES, " bytes", call. = FALSE)
+    .invalid("key must be a raw vector of at least ", .HMAC_REFERENCE_KEY_MIN_BYTES, " bytes", call. = FALSE)
   }
   if (!is.character(id) || length(id) != 1 || is.na(id) || !nzchar(id) || !validUTF8(enc2utf8(id))) {
-    stop("id must be a single non-empty string", call. = FALSE)
+    .invalid("id must be a single non-empty string", call. = FALSE)
   }
   mac <- openssl::sha256(.utf8_bytes(id), key = key)
   paste0("hmac-sha256:", paste(as.character(unclass(mac)), collapse = ""))
@@ -340,17 +341,17 @@ verdifax_hmac_sha256_reference <- function(key, id) {
 .policy_context_block <- function(context, attested = FALSE) {
   if (!is.list(context) || (length(context) > 0 &&
       (is.null(names(context)) || any(!nzchar(names(context)))))) {
-    stop("policy_context must be a named list", call. = FALSE)
+    .invalid("policy_context must be a named list", call. = FALSE)
   }
   unknown <- setdiff(names(context), .POLICY_CONTEXT_FIELDS)
   if (length(unknown) > 0) {
-    stop(
+    .invalid(
       "policy_context has an unknown field: ", paste(unknown, collapse = ", "),
       call. = FALSE
     )
   }
   if (anyDuplicated(names(context)) > 0) {
-    stop("policy_context names a field twice", call. = FALSE)
+    .invalid("policy_context names a field twice", call. = FALSE)
   }
   context <- context[!vapply(context, is.null, logical(1))]
   if (length(context) == 0) {
@@ -371,7 +372,7 @@ verdifax_hmac_sha256_reference <- function(key, id) {
     )
   }
   if (.has_actor_values(block) && !isTRUE(attested)) {
-    stop(
+    .invalid(
       "policy_context$actor_type, mfa_satisfied and session_age_seconds describe the ",
       "attested actor, so they need an attested_context with the actor",
       call. = FALSE
@@ -389,15 +390,18 @@ verdifax_hmac_sha256_reference <- function(key, id) {
 # send the string as a one-item array.
 .policy_document <- function(document) {
   if (!is.character(document) || length(document) != 1 || is.na(document)) {
-    stop(
+    .invalid(
       "document must be the policy's exact text as a single string, ",
       "not a list or an object, because its hash is of the exact text",
       call. = FALSE
     )
   }
+  if (!nzchar(document)) {
+    .invalid("document is required: the server refuses an empty policy", call. = FALSE)
+  }
   text <- enc2utf8(as.vector(document))
   if (!validUTF8(text)) {
-    stop("document is not valid UTF-8", call. = FALSE)
+    .invalid("document is not valid UTF-8", call. = FALSE)
   }
   text
 }
@@ -406,7 +410,7 @@ verdifax_hmac_sha256_reference <- function(key, id) {
 .policy_inputs <- function(inputs) {
   if (!is.list(inputs) || (length(inputs) > 0 &&
       (is.null(names(inputs)) || any(!nzchar(names(inputs)))))) {
-    stop("inputs must be a named list", call. = FALSE)
+    .invalid("inputs must be a named list", call. = FALSE)
   }
   if (length(inputs) == 0) {
     return(structure(list(), names = character(0)))
@@ -432,7 +436,7 @@ verdifax_hmac_sha256_reference <- function(key, id) {
 .test_policy_at <- function(client, base, caller, inputs, document, document_hash,
                             ai_output_declared = FALSE) {
   if (is.null(document) == is.null(document_hash)) {
-    stop(caller, " needs exactly one of document and document_hash", call. = FALSE)
+    .invalid(caller, " needs exactly one of document and document_hash", call. = FALSE)
   }
   body <- list(inputs = .policy_inputs(inputs))
   if (!is.null(document)) {
@@ -442,7 +446,7 @@ verdifax_hmac_sha256_reference <- function(key, id) {
     body$document_hash <- as.vector(document_hash)
   }
   if (!is.logical(ai_output_declared) || length(ai_output_declared) != 1L || is.na(ai_output_declared)) {
-    stop("ai_output_declared must be TRUE or FALSE", call. = FALSE)
+    .invalid("ai_output_declared must be TRUE or FALSE", call. = FALSE)
   }
   if (isTRUE(ai_output_declared)) {
     body$ai_output_declared <- TRUE
@@ -458,7 +462,7 @@ verdifax_hmac_sha256_reference <- function(key, id) {
                                 signature_required = NULL) {
   path <- .policy_path(document_hash, "/activate", base)
   if (!is.null(signature_required) && is.null(.active_signer(client))) {
-    stop(signature_required, call. = FALSE)
+    .invalid(signature_required, call. = FALSE)
   }
   state <- list_policies(client)
   previous <- state[["newest_activation_hash"]]

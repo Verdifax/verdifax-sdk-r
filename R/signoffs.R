@@ -31,7 +31,7 @@
 # The member route, or with as_owner the owner key's /account route.
 .signoff_base <- function(as_owner) {
   if (!is.logical(as_owner) || length(as_owner) != 1 || is.na(as_owner)) {
-    stop("as_owner must be TRUE or FALSE", call. = FALSE)
+    .invalid("as_owner must be TRUE or FALSE", call. = FALSE)
   }
   if (as_owner) .ACCOUNT_PATH else ""
 }
@@ -39,7 +39,7 @@
 # The approver's signer. The key stays on this machine.
 .approver_signer <- function(approver_key) {
   if (!is.raw(approver_key) || length(approver_key) != .SIGNING_KEY_BYTES) {
-    stop(
+    .invalid(
       "approver_key must be the 32 raw bytes of the approver's Ed25519 private key",
       call. = FALSE
     )
@@ -53,7 +53,7 @@
 .refuse_request_key_as_approver <- function(client, public_key) {
   signer <- .active_signer(client)
   if (!is.null(signer) && identical(signer$public_key, public_key)) {
-    stop(
+    .invalid(
       "approver_key is this client's request key; an approver key must be a different key",
       call. = FALSE
     )
@@ -63,15 +63,15 @@
 
 .approver_name <- function(name) {
   if (!is.character(name) || length(name) != 1 || is.na(name)) {
-    stop("name is required, a single string", call. = FALSE)
+    .invalid("name is required, a single string", call. = FALSE)
   }
   text <- enc2utf8(as.vector(name))
   if (!validUTF8(text)) {
-    stop("name is not valid UTF-8", call. = FALSE)
+    .invalid("name is not valid UTF-8", call. = FALSE)
   }
   trimmed <- trimws(text)
   if (!nzchar(trimmed) || nchar(trimmed, type = "bytes") > .APPROVER_NAME_MAX_BYTES) {
-    stop("name is required, at most ", .APPROVER_NAME_MAX_BYTES, " bytes", call. = FALSE)
+    .invalid("name is required, at most ", .APPROVER_NAME_MAX_BYTES, " bytes", call. = FALSE)
   }
   text
 }
@@ -92,7 +92,7 @@
 .checked_approver_proof <- function(proof) {
   if (!is.list(proof) || length(proof) != 2 || is.null(names(proof)) ||
       !setequal(names(proof), c("public_key", "proof"))) {
-    stop(
+    .invalid(
       "approver must be the approver's 32-byte signing key, or the list with public_key ",
       "and proof that verdifax_approver_key_proof() returns",
       call. = FALSE
@@ -101,7 +101,7 @@
   public_key <- .base64_exact(proof[["public_key"]], 32L)
   signature <- .base64_exact(proof[["proof"]], 64L)
   if (is.null(public_key) || is.null(signature)) {
-    stop("approver$public_key and approver$proof must be a base64 Ed25519 key and signature",
+    .invalid("approver$public_key and approver$proof must be a base64 Ed25519 key and signature",
       call. = FALSE)
   }
   .require_sodium()
@@ -110,7 +110,7 @@
     error = function(e) FALSE
   )
   if (!isTRUE(verified)) {
-    stop(
+    .invalid(
       "approver$proof does not verify: it must be the approver key's signature over ",
       "verdifax.approver-key.v1, a zero byte and the base64 key",
       call. = FALSE
@@ -125,34 +125,34 @@
 .signoff_target <- function(target) {
   if (!is.list(target) || length(target) == 0 ||
       is.null(names(target)) || any(!nzchar(names(target)))) {
-    stop(
+    .invalid(
       "target must be a named list with kind, run_id and digest, and job_id for a job",
       call. = FALSE
     )
   }
   if (anyDuplicated(names(target)) > 0) {
-    stop("target names a field twice", call. = FALSE)
+    .invalid("target names a field twice", call. = FALSE)
   }
   unknown <- setdiff(names(target), .SIGNOFF_TARGET_FIELDS)
   if (length(unknown) > 0) {
-    stop("target has an unknown field: ", paste(unknown, collapse = ", "), call. = FALSE)
+    .invalid("target has an unknown field: ", paste(unknown, collapse = ", "), call. = FALSE)
   }
   kind <- target[["kind"]]
   if (!is.character(kind) || length(kind) != 1 || is.na(kind) || !kind %in% .SIGNOFF_KINDS) {
-    stop("target$kind must be one of ", paste(.SIGNOFF_KINDS, collapse = ", "), call. = FALSE)
+    .invalid("target$kind must be one of ", paste(.SIGNOFF_KINDS, collapse = ", "), call. = FALSE)
   }
   run_id <- target[["run_id"]]
   valid_id <- is.numeric(run_id) && length(run_id) == 1 && !is.na(run_id) &&
     is.finite(run_id) && run_id > 0 && run_id == floor(run_id) && run_id <= .SIGNOFF_MAX_RUN_ID
   if (!valid_id) {
-    stop("target$run_id must be a positive whole number", call. = FALSE)
+    .invalid("target$run_id must be a positive whole number", call. = FALSE)
   }
   verdifax_validate_hex64(target[["digest"]], "target$digest")
   job_id <- target[["job_id"]]
   if (kind == "job") {
     .check_job_name(job_id, "target$job_id")
   } else if (!is.null(job_id) && !identical(as.vector(job_id), "")) {
-    stop("target$job_id is for a job target only", call. = FALSE)
+    .invalid("target$job_id is for a job target only", call. = FALSE)
   }
   out <- list(kind = as.vector(kind), run_id = as.vector(run_id), digest = as.vector(target[["digest"]]))
   if (kind == "job") {
@@ -164,7 +164,7 @@
 .signoff_decision <- function(decision) {
   if (!is.character(decision) || length(decision) != 1 || is.na(decision) ||
       !decision %in% .SIGNOFF_DECISIONS) {
-    stop("decision must be approve or reject", call. = FALSE)
+    .invalid("decision must be approve or reject", call. = FALSE)
   }
   as.vector(decision)
 }
@@ -176,11 +176,11 @@
     return("")
   }
   if (!is.character(note) || length(note) != 1 || is.na(note) || !nzchar(note)) {
-    stop("note must be a non-empty single string, or NULL for no note", call. = FALSE)
+    .invalid("note must be a non-empty single string, or NULL for no note", call. = FALSE)
   }
   text <- enc2utf8(as.vector(note))
   if (!validUTF8(text)) {
-    stop("note is not valid UTF-8", call. = FALSE)
+    .invalid("note is not valid UTF-8", call. = FALSE)
   }
   .sha256_hex(text)
 }

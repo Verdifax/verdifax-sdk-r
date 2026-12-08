@@ -30,7 +30,7 @@
 verdifax_validate_hex64 <- function(value, field_name) {
   if (!is.character(value) || length(value) != 1 || is.na(value) ||
       !grepl("^[0-9a-f]{64}$", value)) {
-    stop(field_name, " must be 64 lowercase hex characters", call. = FALSE)
+    .invalid(field_name, " must be 64 lowercase hex characters", call. = FALSE)
   }
   invisible(TRUE)
 }
@@ -45,13 +45,23 @@ verdifax_validate_hex64 <- function(value, field_name) {
 #' @export
 verdifax_validate_route_id <- function(value) {
   if (!is.character(value) || length(value) != 1 || is.na(value) || !nzchar(value)) {
-    stop("route_id is required", call. = FALSE)
+    .invalid("route_id is required", call. = FALSE)
   }
   if (nchar(value, type = "bytes") > 256) {
-    stop("route_id is too long", call. = FALSE)
+    .invalid("route_id is too long", call. = FALSE)
   }
   if (!grepl("^[\x20-\x7E]+$", value, useBytes = TRUE)) {
-    stop("route_id contains a non-printable-ASCII character", call. = FALSE)
+    .invalid("route_id contains a non-printable-ASCII character", call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
+# A text field of a formula: one string. A missing field (NULL or NA) or a
+# value that is not one string is refused, so it is never hashed as an empty
+# or a dropped field. The empty string is a field, as in the other SDKs.
+.formula_text <- function(value, field_name) {
+  if (!is.character(value) || length(value) != 1 || is.na(value)) {
+    .invalid(field_name, " must be a single string", call. = FALSE)
   }
   invisible(TRUE)
 }
@@ -68,6 +78,8 @@ verdifax_validate_route_id <- function(value) {
 #'
 #' @export
 verdifax_dse_dispatch_hash <- function(envelope_id, sequence_id, program_id, registry_record_hash) {
+  .formula_text(envelope_id, "envelope_id")
+  .formula_text(sequence_id, "sequence_id")
   verdifax_validate_hex64(program_id, "program_id")
   verdifax_validate_hex64(registry_record_hash, "registry_record_hash")
   .sha256_hex(paste(
@@ -96,6 +108,8 @@ verdifax_dcae_closure_hash <- function(manifest_hash,
   verdifax_validate_hex64(manifest_hash, "manifest_hash")
   verdifax_validate_hex64(aer_hash, "aer_hash")
   verdifax_validate_hex64(zksp_binding_hash, "zksp_binding_hash")
+  .formula_text(envelope_id, "envelope_id")
+  .formula_text(formal_verifier_status, "formal_verifier_status")
   .sha256_hex(paste(
     .DCAE_PREIMAGE_VERSION, manifest_hash, aer_hash, envelope_id,
     zksp_binding_hash, formal_verifier_status,
@@ -126,6 +140,9 @@ verdifax_cres_receipt_hash <- function(envelope_id,
                                        dsar_reference,
                                        engine_version = .CRES_ENGINE_VERSION) {
   verdifax_validate_hex64(ciphertext_hash_at_shred, "ciphertext_hash_at_shred")
+  for (name in c("envelope_id", "field_path", "deletion_clock", "actor_id", "dsar_reference", "engine_version")) {
+    .formula_text(get(name), name)
+  }
   .sha256_hex(paste(
     .CRES_PREIMAGE_VERSION, envelope_id, field_path, deletion_clock, actor_id,
     ciphertext_hash_at_shred, dsar_reference, engine_version,

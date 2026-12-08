@@ -56,8 +56,11 @@
   if (is.null(value) && !required) {
     return(NULL)
   }
-  if (!is.character(value) || length(value) != 1 || is.na(value) || !nzchar(value)) {
-    stop(name, if (required) " is required" else " must be a single string", call. = FALSE)
+  # A required value of only spaces is refused too: the server trims it and
+  # refuses what is left.
+  if (!is.character(value) || length(value) != 1 || is.na(value) || !nzchar(value) ||
+      (required && !nzchar(trimws(value)))) {
+    .invalid(name, if (required) " is required" else " must be a single string", call. = FALSE)
   }
   as.vector(value)
 }
@@ -101,7 +104,7 @@ verdifax_get_account <- function(client) {
 #' @export
 verdifax_set_account_time_zone <- function(client, time_zone) {
   if (!is.character(time_zone) || length(time_zone) != 1L || is.na(time_zone) || nchar(time_zone) > 64L) {
-    stop("time_zone must be a single string of at most 64 characters", call. = FALSE)
+    .invalid("time_zone must be a single string of at most 64 characters", call. = FALSE)
   }
   .send(client, "PUT", paste0(.ACCOUNT_PATH, "/time-zone"), list(time_zone = time_zone))
 }
@@ -185,7 +188,7 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 .check_owner_account_label <- function(account_id) {
   if (!is.null(account_id) && (!is.character(account_id) || length(account_id) != 1 ||
       is.na(account_id) || !grepl(.SIGNAL_ACCOUNT_PATTERN, account_id))) {
-    stop("account_id must be the account's label, for example \"account-7\"", call. = FALSE)
+    .invalid("account_id must be the account's label, for example \"account-7\"", call. = FALSE)
   }
   invisible(TRUE)
 }
@@ -239,16 +242,16 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 verdifax_set_account_setting <- function(client, setting, value, account_id = NULL) {
   if (!is.character(setting) || length(setting) != 1 || is.na(setting) ||
       !setting %in% names(.OWNER_SETTING_CHANGES)) {
-    stop("setting must be \"owner-replacement\", \"verdifax-deletion\", \"verdifax-stop\" or \"owner-reads\"", call. = FALSE)
+    .invalid("setting must be \"owner-replacement\", \"verdifax-deletion\", \"verdifax-stop\" or \"owner-reads\"", call. = FALSE)
   }
   if (!is.character(value) || length(value) != 1 || is.na(value) ||
       !value %in% .OWNER_SETTING_VALUES) {
-    stop("value must be \"allowed\" or \"blocked\"", call. = FALSE)
+    .invalid("value must be \"allowed\" or \"blocked\"", call. = FALSE)
   }
   .check_owner_account_label(account_id)
   signer <- .active_signer(client)
   if (is.null(signer)) {
-    stop(.OWNER_CHANGE_UNSIGNED, call. = FALSE)
+    .invalid(.OWNER_CHANGE_UNSIGNED, call. = FALSE)
   }
   account <- .owner_account_label(client, account_id)
   setting <- as.vector(setting)
@@ -319,20 +322,20 @@ verdifax_create_account_key <- function(client, name, expires_at = NULL, allowed
     tools <- unlist(tools)
   }
   if (!is.character(tools) || length(tools) == 0 || anyNA(tools)) {
-    stop("allowed_tools must name one or more tools, or be NULL", call. = FALSE)
+    .invalid("allowed_tools must name one or more tools, or be NULL", call. = FALSE)
   }
   for (tool in tools) {
     if (tool %in% .NEVER_GRANTED) {
-      stop("allowed_tools: \"", tool, "\" can never be granted: owner powers, lifting a stop and ",
+      .invalid("allowed_tools: \"", tool, "\" can never be granted: owner powers, lifting a stop and ",
            "approver keys stay with the owner and the approvers", call. = FALSE)
     }
     if (!tool %in% c(.AGENT_TOOLS, .STOP_PERMISSION)) {
-      stop("allowed_tools: \"", tool, "\" is not a tool; the tools are ", paste(.AGENT_TOOLS, collapse = ", "),
+      .invalid("allowed_tools: \"", tool, "\" is not a tool; the tools are ", paste(.AGENT_TOOLS, collapse = ", "),
            ", and the stop permission is ", .STOP_PERMISSION, call. = FALSE)
     }
   }
   if (anyDuplicated(tools) > 0) {
-    stop("allowed_tools names a tool twice", call. = FALSE)
+    .invalid("allowed_tools names a tool twice", call. = FALSE)
   }
   as.vector(tools)
 }
@@ -414,7 +417,7 @@ verdifax_revoke_account_key <- function(client, key_id) {
 verdifax_register_account_request_key <- function(client) {
   signer <- .active_signer(client)
   if (is.null(signer)) {
-    stop(
+    .invalid(
       "verdifax_register_account_request_key needs a client with signing_key",
       call. = FALSE
     )
@@ -597,7 +600,7 @@ verdifax_delete_run <- function(client, run_id, record_hash, account_id = NULL) 
   .check_owner_account_label(account_id)
   signer <- .active_signer(client)
   if (is.null(signer)) {
-    stop(.OWNER_CHANGE_UNSIGNED, call. = FALSE)
+    .invalid(.OWNER_CHANGE_UNSIGNED, call. = FALSE)
   }
   account <- .owner_account_label(client, account_id)
   record_hash <- as.vector(record_hash)

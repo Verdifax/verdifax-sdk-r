@@ -432,11 +432,13 @@ test_that("a binary raw payload hashes the base64 string, not the decoded bytes"
   expect_true(signature_verifies(body))
 })
 
-test_that("a long binary payload hashes its base64 line breaks as sent", {
+test_that("a long binary payload is signed as unwrapped base64, as the other SDKs send it", {
   need_sodium()
-  sent <- capture_requests(attest(signed_client(), as.raw(rep(c(0xff, 0x00), 100))))
+  bytes <- as.raw(rep(c(0xff, 0x00), 100))
+  sent <- capture_requests(attest(signed_client(), bytes))
   body <- sent[[1]]$body
-  expect_match(signed_fields(body)[["payload"]], "\n", fixed = TRUE)
+  expect_false(grepl("\n", signed_fields(body)[["payload"]], fixed = TRUE))
+  expect_equal(signed_fields(body)[["payload"]], gsub("\n", "", jsonlite::base64_enc(bytes), fixed = TRUE))
   expect_true(signature_verifies(body))
 })
 

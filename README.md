@@ -77,9 +77,11 @@ From 1.0, a breaking change needs a new major version.
 | Retries | `max_retries` | `VERDIFAX_MAX_RETRIES` | 3 |
 | First retry delay | `retry_base_delay`, in seconds | none | 0.2 seconds |
 
-`verdifax_client()` reads the base URL and API key from the environment. `verdifax_from_env()` also reads the timeout, user agent and retry variables.
+`verdifax_client()` reads the base URL and API key from the environment. `verdifax_from_env()` also reads the timeout, user agent and retry variables, and its `base_url`, `api_key`, `timeout` and `signing_key` arguments beat the environment. A `base_url` or `user_agent` of `""` means the default, and so does a `timeout` of 0.
 
-GET, HEAD and OPTIONS requests are retried after a network failure or an HTTP 429, 502, 503 or 504, with exponential backoff and full jitter. POST is never retried.
+An input refused before anything is sent stops with an error of class `verdifax_validation_error`: fix the input, never retry. A base URL that does not start with `http://` or `https://` stops each call with the connection error, class `httr2_failure`, before anything is sent.
+
+GET, HEAD and OPTIONS requests are retried after a network failure or an HTTP 429, 502, 503 or 504, with exponential backoff and full jitter. POST is never retried. An answer with a `Retry-After` of whole seconds is retried no sooner than it says; one over 60 seconds is not retried, so the call stops with that answer's error at once. A negative `retry_base_delay` is refused. A path in the base URL, such as an API gateway's prefix, is kept before every route. A successful answer whose body is not JSON or is empty, such as a proxy's HTML page, stops with an error of class `verdifax_response_error` holding the `status` and the `body`. The PDF routes return the bytes as sent. An error answer's message adds the body's `error`, or else its `message` or `detail`.
 
 ## Functions
 
@@ -204,7 +206,7 @@ check <- verdifax_verify_run(client, result$run_id)
 
 ## Batch runs
 
-`verdifax_execute_batch()` sends up to 1,000 runs in one request and stops with an error for more, before sending anything. Each row is a list with the argument names of `verdifax_attest()`. A row that fails comes back in `results` with `ok` set to `FALSE`, so the call does not stop for it. A name the server does not know, in a row or in its `attested_context`, stops the call before anything is sent, because the server refuses the whole batch with HTTP 400, naming it.
+`verdifax_execute_batch()` sends up to 1,000 runs in one request and stops with an error for more, before sending anything. Each row is a list with the argument names of `verdifax_attest()`. A row that fails comes back in `results` with `ok` set to `FALSE`, so the call does not stop for it. An answer that does not hold one result per row, in order, stops the call, and so does a row holding both `payload` and `payload_text`. A name the server does not know, in a row or in its `attested_context`, stops the call before anything is sent, because the server refuses the whole batch with HTTP 400, naming it.
 
 ```r
 batch <- verdifax_execute_batch(client, list(
@@ -248,7 +250,7 @@ job$record_hashes # step id to record hash
 
 Without `after`, a step follows the step run just before it through this job, and the first step follows nothing. `after = character(0)` or `after = list()` starts another root step. A step id the job has not recorded is refused before anything is sent. `external_previous` names records from outside the job.
 
-A refused or halted step stays in the map. `verdifax_job_step()` records its hash and then stops with the same error as `verdifax_attest()`, so a later step can name it in `after`. A step that sealed nothing, such as a timeout or a 409, is not recorded and does not change which step comes next. A successful step with no `record_hash` uses its manifest hash, and if the response holds neither, the call stops with an error, so the map never silently gets a gap.
+A refused or halted step stays in the map. `verdifax_job_step()` records its hash and then stops with the same error as `verdifax_attest()`, so a later step can name it in `after`. A step that sealed nothing, such as a timeout or a 409, is not recorded and does not change which step comes next. A step whose run failed (a 422 that carries no stored deny, halt or attestation-gap receipt, whatever stage it names) is not recorded: the server gives the step back, so send it again under the same step id. A successful step with no `record_hash` uses its manifest hash, and if the response holds neither, the call stops with an error, so the map never silently gets a gap.
 
 `job_id` and `step_id` are 1 to 128 letters, digits, dots, underscores, colons or dashes, and anything else is refused before sending. To build the block yourself, pass `job` to `verdifax_attest()`, `verdifax_execute()` or a provider helper, or put it in a batch row. The hash lists are sorted and repeats removed for you. A block with an unknown field, a `final` that is not `TRUE` or `FALSE`, or hash lists that are not vectors or lists of strings is refused before sending. `verdifax_export_runs()` and `verdifax_export_runs_csv()` take `job_id` to export one job's runs.
 

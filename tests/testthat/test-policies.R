@@ -79,6 +79,12 @@ policy_server <- function(req) {
   if (method == "POST" && grepl("/activate$", path)) {
     return(json_response(.activation_reply))
   }
+  if (method == "POST" && path == "/execute/batch") {
+    # One result per row, in order, as the server answers.
+    rows <- length(httr2::req_get_body(req)$runs)
+    results <- paste0("{\"index\":", seq_len(rows) - 1, ",\"ok\":true,\"run_id\":1}", collapse = ",")
+    return(json_response(paste0("{\"ok\":true,\"results\":[", results, "]}")))
+  }
   json_response("{\"ok\":true,\"run_id\":1,\"record_hash\":\"aa\"}")
 }
 

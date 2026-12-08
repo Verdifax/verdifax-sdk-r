@@ -19,7 +19,7 @@
 
 .period_text <- function(value, name) {
   if (!is.character(value) || length(value) != 1 || is.na(value) || !nzchar(value)) {
-    stop(name, " must be a time, a single non-empty string such as \"2026-11-01T00:00:00Z\"", call. = FALSE)
+    .invalid(name, " must be a time, a single non-empty string such as \"2026-11-01T00:00:00Z\"", call. = FALSE)
   }
   as.vector(value)
 }
@@ -47,7 +47,7 @@
 .check_summary_head <- function(head, where, summary = NULL) {
   if (!is.list(head) || !identical(head[["format"]], "verdifax.feed-head.v1") ||
       !is.character(head[["account"]]) || length(head[["account"]]) != 1 ||
-      !grepl("^account-[0-9]+\\z", head[["account"]], perl = TRUE) ||
+      !grepl("^account-[1-9][0-9]*\\z", head[["account"]], perl = TRUE) ||
       !.whole(head[["sequence"]]) || head[["sequence"]] <= 0 ||
       !.is_hex64(head[["head_hash"]]) || !.is_hex64(head[["head_statement_hash"]]) ||
       !is.character(head[["stated_at"]]) || length(head[["stated_at"]]) != 1 || !nzchar(head[["stated_at"]])) {
@@ -188,7 +188,7 @@ verdifax_get_summary_head <- function(client, id) {
 #' @export
 verdifax_download_summary_report <- function(client, id) {
   path <- paste0(.SUMMARIES_PATH, "/", .require_id(id, "id"), "/report.pdf")
-  bytes <- httr2::resp_body_raw(httr2::req_perform(.get(client, path)))
+  bytes <- .resp_raw(httr2::req_perform(.get(client, path)))
   if (length(bytes) < length(.PDF_MAGIC) || !identical(bytes[seq_along(.PDF_MAGIC)], .PDF_MAGIC)) {
     stop("the server's report is not a PDF", call. = FALSE)
   }
@@ -228,14 +228,14 @@ verdifax_get_response_times <- function(client, from, to, target = NULL, pack = 
   from <- .period_text(from, "from")
   to <- .period_text(to, "to")
   if (!is.null(target) && (!.whole(target) || target < 1 || target > .MAX_TARGET_SECONDS)) {
-    stop("target must be a whole number of seconds from 1 to ", format(.MAX_TARGET_SECONDS, scientific = FALSE),
+    .invalid("target must be a whole number of seconds from 1 to ", format(.MAX_TARGET_SECONDS, scientific = FALSE),
          call. = FALSE)
   }
   if (!is.logical(pack) || length(pack) != 1 || is.na(pack)) {
-    stop("pack must be TRUE or FALSE", call. = FALSE)
+    .invalid("pack must be TRUE or FALSE", call. = FALSE)
   }
   query <- .query(from = from, to = to, target = target, pack = if (pack) "1" else NULL)
-  text <- httr2::resp_body_string(httr2::req_perform(.get(client, .RESPONSE_TIMES_PATH, query)))
+  text <- .resp_json_text(httr2::req_perform(.get(client, .RESPONSE_TIMES_PATH, query)))
   parsed <- tryCatch(jsonlite::fromJSON(text, simplifyVector = FALSE), error = function(e) NULL)
   if (!is.list(parsed) || !identical(parsed[["form"]], .RESPONSE_TIMES_FORM)) {
     stop("the server's answer is not a ", .RESPONSE_TIMES_FORM, " report", call. = FALSE)
@@ -300,7 +300,7 @@ verdifax_get_response_times <- function(client, from, to, target = NULL, pack = 
 .json_value <- function(value, name) {
   if (is.character(value) && length(value) == 1 && !is.na(value)) {
     value <- tryCatch(jsonlite::fromJSON(value, simplifyVector = FALSE),
-                      error = function(e) stop(name, " is not JSON", call. = FALSE))
+                      error = function(e) .invalid(name, " is not JSON", call. = FALSE))
   }
   value
 }
@@ -311,7 +311,7 @@ verdifax_get_response_times <- function(client, from, to, target = NULL, pack = 
   }
   history <- .json_value(policy_history, "policy_history")
   if (!is.list(history) || !is.null(names(history))) {
-    stop("policy_history must be a list of changes, as verdifax_get_policy_history() returns it", call. = FALSE)
+    .invalid("policy_history must be a list of changes, as verdifax_get_policy_history() returns it", call. = FALSE)
   }
   Filter(function(item) is.list(item) && identical(item[["format"]], .ACTIVATION_FORM), history)
 }
@@ -418,7 +418,7 @@ verdifax_get_response_times <- function(client, from, to, target = NULL, pack = 
 verdifax_rule_in_force <- function(document, policy_history = NULL) {
   document <- .json_value(document, "document")
   if (!is.list(document) || is.null(names(document))) {
-    stop("document must be a record bundle or a receipt answer", call. = FALSE)
+    .invalid("document must be a record bundle or a receipt answer", call. = FALSE)
   }
   given <- !is.null(policy_history)
   changes <- .history_changes(policy_history)
@@ -445,7 +445,7 @@ verdifax_rule_in_force <- function(document, policy_history = NULL) {
       }
     }
   } else {
-    stop("document must be a record bundle (with an epa section) or a receipt answer (with a receipt_context)",
+    .invalid("document must be a record bundle (with an epa section) or a receipt answer (with a receipt_context)",
          call. = FALSE)
   }
   for (i in seq_along(out)) {

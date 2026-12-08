@@ -67,6 +67,32 @@
 .DEFAULT_RETRY_BASE_DELAY_SEC <- 0.2
 .RETRYABLE_METHODS <- c("GET", "HEAD", "OPTIONS")
 .RETRYABLE_STATUSES <- c(429L, 502L, 503L, 504L)
+# The longest Retry-After, in seconds, a retry waits for. A longer one, such
+# as a daily quota's, returns the answer at once instead of waiting.
+.MAX_RETRY_AFTER_SEC <- 60
+
+
+# ── Errors ──────────────────────────────────────────────────────────────────
+
+# Stops for an input refused before anything is sent or built, with an error
+# of class verdifax_validation_error (then "error"), so a caller can tell a
+# bad input, never worth retrying, from a failed call. The message is pasted
+# as stop() pastes it.
+.invalid <- function(..., call. = FALSE) {
+  stop(structure(
+    class = c("verdifax_validation_error", "error", "condition"),
+    list(message = .makeMessage(...), call = NULL)
+  ))
+}
+
+# Stops with the connection error httr2 gives for a network failure
+# (httr2_failure), for a request that could not be sent at all.
+.connection_failure <- function(message) {
+  stop(structure(
+    class = c("httr2_failure", "httr2_error", "rlang_error", "error", "condition"),
+    list(message = message, call = NULL)
+  ))
+}
 
 
 # ── Client ──────────────────────────────────────────────────────────────────
@@ -75,11 +101,16 @@
 #'
 #' @param base_url Base URL of the Verdifax API. Falls back to the
 #'   environment variable `VERDIFAX_BASE_URL`, then `VERDIFAX_API_URL`,
-#'   then to `https://api.verdifax.com`. Trailing slashes are stripped.
+#'   then to `https://api.verdifax.com`; `""` counts as not given. Trailing
+#'   slashes are stripped. A path in it, such as an API gateway's prefix, is
+#'   kept before every route. A base URL that is not `http://` or `https://`
+#'   makes each call stop with the connection error (class `httr2_failure`)
+#'   before anything is sent.
 #' @param api_key Optional API key sent as the `X-Verdifax-Key`
 #'   header. Falls back to the environment variable
 #'   `VERDIFAX_API_KEY`.
-#' @param timeout Request timeout in seconds. Defaults to 90.
+#' @param timeout Request timeout in seconds. Defaults to 90; 0 means the
+#'   default.
 #' @param signing_key Optional raw vector holding the 32 bytes of an
 #'   Ed25519 private key, from `verdifax_generate_request_key()`. When
 #'   set, `verdifax_attest()`, `verdifax_execute()`,
@@ -90,12 +121,16 @@
 #'   sign the owner's change. Needs the `sodium` package.
 #'   The key is never sent to the server, and the returned list holds it
 #'   only inside a closure, so printing the client does not show it.
-#' @param user_agent Optional `User-Agent` value.
+#' @param user_agent Optional `User-Agent` value. `NULL` or `""` sends the
+#'   default, `verdifax-r/<version>`.
 #' @param max_retries Retries for GET, HEAD and OPTIONS after a network
 #'   failure or an HTTP 429, 502, 503 or 504. Defaults to 3; 0 turns them
-#'   off. POST is never retried.
-#' @param retry_base_delay First retry delay in seconds. It doubles each
-#'   retry, with full jitter. Defaults to 0.2.
+#'   off. POST is never retried. An answer with a `Retry-After` of whole
+#'   seconds is retried no sooner than it says; one over 60 seconds is
+#'   returned at once, so the call stops with that answer's error.
+#' @param retry_base_delay First retry delay in seconds, zero or more. It
+#'   doubles each retry, with full jitter. Defaults to 0.2. A negative or
+#'   missing value is refused.
 #'
 #' @return A list with named elements (`base_url`, `api_key`,
 #'   `timeout`, and `signer` when `signing_key` is set) suitable to
@@ -109,24 +144,42 @@ verdifax_client <- function(base_url = NULL,
                             user_agent = NULL,
                             max_retries = .DEFAULT_MAX_RETRIES,
                             retry_base_delay = .DEFAULT_RETRY_BASE_DELAY_SEC) {
+  # An empty base_url or user_agent is not given: the default applies.
+  if (identical(base_url, "")) {
+    base_url <- NULL
+  }
+  if (identical(user_agent, "")) {
+    user_agent <- NULL
+  }
   resolved_url <- base_url %||% .env_base_url()
   if (is.null(resolved_url) || identical(resolved_url, "")) {
     resolved_url <- .DEFAULT_BASE_URL
   }
   resolved_url <- sub("/+$", "", resolved_url)
+  retry_base_delay <- suppressWarnings(as.numeric(retry_base_delay))
+  if (length(retry_base_delay) != 1 || is.na(retry_base_delay) || !is.finite(retry_base_delay) ||
+      retry_base_delay < 0) {
+    .invalid("retry_base_delay must be a number of seconds, zero or more", call. = FALSE)
+  }
 
   resolved_key <- api_key %||% Sys.getenv("VERDIFAX_API_KEY", unset = NA)
   if (is.na(resolved_key) || identical(resolved_key, "")) {
     resolved_key <- NULL
   }
 
+  timeout <- as.numeric(timeout)
+  # A timeout of 0 means the default, as in the Go SDK.
+  if (length(timeout) == 1 && !is.na(timeout) && timeout == 0) {
+    timeout <- .DEFAULT_TIMEOUT_SEC
+  }
+
   client <- list(
     base_url = resolved_url,
     api_key = resolved_key,
-    timeout = as.numeric(timeout),
+    timeout = timeout,
     user_agent = user_agent,
     max_retries = as.numeric(max_retries),
-    retry_base_delay = as.numeric(retry_base_delay)
+    retry_base_delay = retry_base_delay
   )
   if (!is.null(signing_key)) {
     client$signer <- .request_signer(signing_key)
@@ -154,8 +207,8 @@ verdifax_client <- function(base_url = NULL,
 #' @param declared_seeds Named list of PRNG library to seed value.
 #'   Example: `list(rng = 42, torch = 1337)`. The caller is
 #'   responsible for actually applying these seeds in their code;
-#'   this function records the declarations verbatim. Sorted by name
-#'   in the returned list so the canonical JSON is deterministic.
+#'   this function records the declarations verbatim. Sorted by name, in
+#'   byte order whatever the locale, so the canonical JSON is deterministic.
 #' @param include_dependencies When `TRUE` (default), enumerate every
 #'   installed package via `installed.packages()` and emit
 #'   `name==version` strings. Set to `FALSE` for test or sandbox
@@ -185,10 +238,19 @@ verdifax_capture_environment <- function(declared_seeds = list(),
   sysinfo <- Sys.info()
   os <- tolower(sysinfo[["sysname"]])  # 'darwin', 'linux', 'windows'
   if (identical(os, "windows")) os <- "windows"
-  arch <- tolower(sysinfo[["machine"]])  # 'x86_64', 'arm64', 'aarch64'
+  # Machine names as R reports them, in GOARCH form: 'x86_64' (Linux,
+  # macOS), 'x86-64' (64-bit Windows), 'x86' (32-bit Windows), 'aarch64'
+  # (Linux), 'arm64' (macOS, Windows).
+  arch <- tolower(sysinfo[["machine"]])
   arch <- switch(arch,
-    "x86_64" = "amd64",
-    "aarch64" = "arm64",
+    "x86_64" = ,
+    "x86-64" = ,
+    "amd64" = "amd64",
+    "aarch64" = ,
+    "arm64" = "arm64",
+    "x86" = ,
+    "i386" = ,
+    "i686" = "386",
     arch
   )
   platform_descriptor <- paste0(os, "/", arch)
@@ -203,7 +265,8 @@ verdifax_capture_environment <- function(declared_seeds = list(),
 
   seeds_list <- NULL
   if (length(declared_seeds) > 0) {
-    keys <- sort(names(declared_seeds))
+    # Byte order, as the other SDKs sort, whatever the locale's collation.
+    keys <- sort(names(declared_seeds), method = "radix")
     # USE.NAMES = FALSE: vapply over a character vector names its result
     # by default. A named vector serializes as a JSON object (despite
     # the I() wrapper applied later), which the orchestrator's Go
@@ -305,8 +368,20 @@ verdifax_capture_environment <- function(declared_seeds = list(),
 # ── HTTP helpers ────────────────────────────────────────────────────────────
 
 .build_request <- function(client, path, body, method = "POST", query = NULL) {
+  # curl would read a base URL with no scheme as http, so it is refused here,
+  # with the connection error, before anything is sent.
+  scheme <- tryCatch(httr2::url_parse(client$base_url)$scheme, error = function(e) NULL)
+  if (!is.character(scheme) || length(scheme) != 1 || !tolower(scheme) %in% c("http", "https")) {
+    .connection_failure(paste0(
+      "failed to reach the API: the base URL \"", client$base_url,
+      "\" does not start with http:// or https://, so nothing was sent"
+    ))
+  }
   req <- httr2::request(client$base_url)
-  req <- httr2::req_url_path(req, path)
+  # req_url_path() replaces the whole path, so the base URL's own path, such
+  # as an API gateway's prefix, goes in front of the route.
+  prefix <- sub("/+$", "", httr2::url_parse(client$base_url)$path %||% "")
+  req <- httr2::req_url_path(req, paste0(prefix, path))
   if (length(query) > 0) {
     req <- do.call(httr2::req_url_query, c(list(req), query))
   }
@@ -323,7 +398,9 @@ verdifax_capture_environment <- function(declared_seeds = list(),
     req <- httr2::req_headers(req, "X-Verdifax-Key" = client$api_key)
   }
   if (!is.null(body)) {
-    req <- httr2::req_body_json(req, body, auto_unbox = TRUE)
+    # json_verbatim writes a payload_text holding a zero byte, which an R
+    # string cannot hold, from its JSON text (see .payload_text_value()).
+    req <- httr2::req_body_json(req, body, auto_unbox = TRUE, json_verbatim = TRUE)
   }
   req <- httr2::req_timeout(req, client$timeout)
   .with_retries(client, req, method)
@@ -334,35 +411,169 @@ verdifax_capture_environment <- function(declared_seeds = list(),
 # backoff as the Node and Go SDKs. POST and DELETE are never retried:
 # replaying one could run it twice, and a retried signed request would be
 # refused as a replay.
+#
+# A transient answer whose Retry-After is whole seconds is retried no
+# sooner than that, and no sooner than the backoff. One over
+# .MAX_RETRY_AFTER_SEC is not retried: the answer is returned at once, so
+# the call stops with its error. Any other Retry-After keeps the backoff.
 .with_retries <- function(client, req, method) {
   retries <- client$max_retries %||% .DEFAULT_MAX_RETRIES
   if (!method %in% .RETRYABLE_METHODS || retries <= 0) {
     return(req)
   }
   base_delay <- client$retry_base_delay %||% .DEFAULT_RETRY_BASE_DELAY_SEC
+  backoff <- function(attempt) stats::runif(1, 0, base_delay * 2^(attempt - 1))
+  # httr2 calls `after` once per transient answer, so this counts attempts.
+  waits <- 0
   httr2::req_retry(
     req,
     max_tries = retries + 1,
     retry_on_failure = TRUE,
-    is_transient = function(resp) httr2::resp_status(resp) %in% .RETRYABLE_STATUSES,
-    backoff = function(attempt) stats::runif(1, 0, base_delay * 2^(attempt - 1)),
-    after = function(resp) NA
+    is_transient = function(resp) {
+      after <- .retry_after_seconds(resp)
+      httr2::resp_status(resp) %in% .RETRYABLE_STATUSES &&
+        (is.na(after) || after <= .MAX_RETRY_AFTER_SEC)
+    },
+    backoff = backoff,
+    after = function(resp) {
+      after <- .retry_after_seconds(resp)
+      if (is.na(after)) {
+        return(NA)
+      }
+      waits <<- waits + 1
+      max(after, backoff(waits))
+    }
   )
+}
+
+# The answer's Retry-After as whole seconds, or NA when it is missing or not
+# only digits (an HTTP date is left to the backoff).
+.retry_after_seconds <- function(resp) {
+  value <- httr2::resp_header(resp, "Retry-After")
+  if (is.null(value) || !grepl("^[0-9]+$", value)) {
+    return(NA_real_)
+  }
+  as.numeric(value)
 }
 
 .perform <- function(req) {
   resp <- httr2::req_perform(req)
-  body <- httr2::resp_body_string(resp)
-  parsed <- jsonlite::fromJSON(body, simplifyVector = FALSE)
+  body <- .resp_text(resp)
+  .parse_answer(resp, body)
+}
+
+# The answer's body as text, "" when it has none (httr2 stops on an empty
+# body otherwise).
+.resp_text <- function(resp) {
+  if (httr2::resp_has_body(resp)) httr2::resp_body_string(resp) else ""
+}
+
+# The answer's body as bytes, raw(0) when it has none.
+.resp_raw <- function(resp) {
+  if (httr2::resp_has_body(resp)) httr2::resp_body_raw(resp) else raw(0)
+}
+
+# The answer's JSON text, for a route that returns it unparsed: an empty
+# body stops with the same verdifax_response_error as .parse_answer.
+.resp_json_text <- function(resp) {
+  body <- .resp_text(resp)
+  if (!nzchar(trimws(body))) {
+    .parse_answer(resp, body)
+  }
+  body
+}
+
+# A sealed artifact's answer, kept exact. Every number a double holds exactly
+# is numeric, as .perform gives it; only an integer above 2^53 in size, which
+# a double would round, is a character string with its exact digits. The
+# exact JSON text the server sent is attached as attribute "verdifax_json",
+# so a saved receipt hashes exactly:
+# writeLines(attr(receipt, "verdifax_json"), path, sep = "").
+.perform_exact <- function(req) {
+  resp <- httr2::req_perform(req)
+  body <- .resp_text(resp)
+  parsed <- .parse_answer(resp, body, text = .quote_big_integers(body))
+  attr(parsed, "verdifax_json") <- body
   parsed
 }
 
+# TRUE for an integer literal (digits, with an optional minus) whose size is
+# above 2^53 = 9007199254740992. Compared digit by digit, never as a double.
+.above_2_53 <- function(literal) {
+  digits <- sub("^-", "", literal)
+  limit <- "9007199254740992"
+  if (nchar(digits) != nchar(limit)) {
+    return(nchar(digits) > nchar(limit))
+  }
+  a <- utf8ToInt(digits)
+  b <- utf8ToInt(limit)
+  differ <- which(a != b)
+  length(differ) > 0 && a[differ[1]] > b[differ[1]]
+}
+
+# The JSON text with every integer literal above 2^53 in size, outside
+# strings, written as a JSON string of the same digits, so the parser keeps
+# it exactly. Strings and every other number are left as they are.
+.quote_big_integers <- function(text) {
+  pattern <- "\"(?:[^\"\\\\]|\\\\.)*\"|-?[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+  found <- gregexpr(pattern, text, perl = TRUE)
+  tokens <- regmatches(text, found)[[1]]
+  if (length(tokens) == 0) {
+    return(text)
+  }
+  big <- grepl("^-?[0-9]+$", tokens) & vapply(tokens, .above_2_53, logical(1), USE.NAMES = FALSE)
+  if (!any(big)) {
+    return(text)
+  }
+  tokens[big] <- paste0("\"", tokens[big], "\"")
+  regmatches(text, found) <- list(tokens)
+  text
+}
+
+# A successful answer's JSON. A body that is not JSON, such as a captive
+# portal's or a proxy's HTML page, stops with an error of class
+# verdifax_response_error holding the status and the body, never an empty
+# or partial answer.
+.parse_answer <- function(resp, body, text = body) {
+  tryCatch(
+    {
+      if (!nzchar(trimws(text))) {
+        stop("the body is empty", call. = FALSE)
+      }
+      jsonlite::fromJSON(text, simplifyVector = FALSE)
+    },
+    error = function(e) {
+      status <- httr2::resp_status(resp)
+      type <- httr2::resp_header(resp, "Content-Type") %||% "none"
+      stop(structure(
+        class = c("verdifax_response_error", "error", "condition"),
+        list(
+          message = paste0(
+            "the server's answer could not be read as JSON (HTTP ", status,
+            ", Content-Type ", type, "): ", conditionMessage(e)
+          ),
+          call = NULL,
+          status = status,
+          body = body
+        )
+      ))
+    }
+  )
+}
+
 # The server's own message, added to the httr2 error for a non-2xx
-# response. NULL when the body is not the JSON error envelope.
+# response: the body's "error", else its "message", else its "detail", as
+# the Python SDK reads it. NULL when the body holds none of them.
 .error_detail <- function(resp) {
   tryCatch({
-    detail <- jsonlite::fromJSON(httr2::resp_body_string(resp), simplifyVector = FALSE)[["error"]]
-    if (is.character(detail) && length(detail) == 1) detail else NULL
+    answer <- jsonlite::fromJSON(httr2::resp_body_string(resp), simplifyVector = FALSE)
+    for (name in c("error", "message", "detail")) {
+      detail <- if (is.list(answer)) answer[[name]]
+      if (is.character(detail) && length(detail) == 1 && !is.na(detail) && nzchar(detail)) {
+        return(detail)
+      }
+    }
+    NULL
   }, error = function(e) NULL)
 }
 
@@ -378,6 +589,33 @@ verdifax_capture_environment <- function(declared_seeds = list(),
 # The record_hash of a refused or halted run, from the error body.
 .error_record_hash <- function(error) .error_field(error, "record_hash")
 
+# The sealed receipts a refused or halted run's 422 carries, one per body.
+# A failed run's 422 carries none of them.
+.SEALED_RECEIPT_KEYS <- c(
+  "deny_receipt",
+  "ccv_halt_receipt",
+  "macc_halt_receipt",
+  "aivp_t4_halt_receipt",
+  "attestation_gap_receipt"
+)
+
+# The name of the sealed receipt in the error body, such as "deny_receipt",
+# when it holds exactly one; NULL for a failed run, whose answer carries no
+# deny, halt or attestation-gap receipt.
+.error_sealed_receipt <- function(error) {
+  tryCatch({
+    body <- jsonlite::fromJSON(httr2::resp_body_string(error$resp), simplifyVector = FALSE)
+    if (!is.list(body) || is.null(names(body))) {
+      return(NULL)
+    }
+    found <- Filter(function(key) {
+      value <- body[[key]]
+      is.list(value) && !is.null(names(value))
+    }, .SEALED_RECEIPT_KEYS)
+    if (length(found) == 1) found else NULL
+  }, error = function(e) NULL)
+}
+
 # Posts one execute body. A refused or halted run answers with an error
 # status and still leaves a record, so the same error goes on, holding the
 # server's message, that record's hash, the text that was signed and, for a
@@ -392,6 +630,13 @@ verdifax_capture_environment <- function(declared_seeds = list(),
     .perform(req),
     httr2_http = function(error) {
       error$record_hash <- .error_record_hash(error)
+      # Which stage stopped the run: a deny or halt stage, or the stage a
+      # failure receipt names.
+      error$error_stage <- .error_field(error, "error_stage")
+      # Which sealed receipt the body carries: deny_receipt,
+      # ccv_halt_receipt, macc_halt_receipt, aivp_t4_halt_receipt or
+      # attestation_gap_receipt, or NULL for a failed run.
+      error$sealed_receipt <- .error_sealed_receipt(error)
       error$signed_request <- signed_request
       # The text the AI review checked, on a run its review halted:
       # returned once, and the halt receipt seals its hash.
@@ -471,8 +716,9 @@ verdifax_capture_environment <- function(declared_seeds = list(),
 #'   `manifest`, etc. A signed call also has `signed_request`, the exact
 #'   JSON text that was signed, to keep for
 #'   `verdifax-verify --request FILE`. A refused or halted run stops with
-#'   the httr2 error, and that condition holds `record_hash` and, for a
-#'   signed call, `signed_request`.
+#'   the httr2 error, and that condition holds `record_hash`,
+#'   `sealed_receipt` (the name of the deny, halt or attestation-gap receipt
+#'   its body carries, or `NULL`) and, for a signed call, `signed_request`.
 #'
 #' @export
 verdifax_attest <- function(client,
@@ -614,7 +860,7 @@ verdifax_generate_request_key <- function() {
 verdifax_register_request_key <- function(client) {
   signer <- .active_signer(client)
   if (is.null(signer)) {
-    stop(
+    .invalid(
       "verdifax_register_request_key needs a client with signing_key",
       call. = FALSE
     )
@@ -655,7 +901,7 @@ verdifax_rotate_request_key <- function(client, new_signing_key) {
 .rotate_request_key_at <- function(client, path, new_signing_key, caller) {
   signer <- .active_signer(client)
   if (is.null(signer)) {
-    stop(caller, " needs a client with signing_key", call. = FALSE)
+    .invalid(caller, " needs a client with signing_key", call. = FALSE)
   }
   replacement <- .request_signer(new_signing_key)
   body <- .request_key_body(replacement)
@@ -716,7 +962,7 @@ verdifax_clear_request_key <- function(client) {
 # to reach the caller's client and any job holding a copy of it.
 .request_signer <- function(signing_key) {
   if (!is.raw(signing_key) || length(signing_key) != .SIGNING_KEY_BYTES) {
-    stop(
+    .invalid(
       "signing_key must be the 32 raw bytes of an Ed25519 private key",
       call. = FALSE
     )
@@ -756,7 +1002,7 @@ verdifax_clear_request_key <- function(client) {
   json <- jsonlite::toJSON(list(value = value), auto_unbox = TRUE)
   decoded <- jsonlite::fromJSON(json, simplifyVector = FALSE)[["value"]]
   if (!is.character(decoded) || length(decoded) != 1) {
-    stop("request values must be single strings to be signed", call. = FALSE)
+    .invalid("request values must be single strings to be signed", call. = FALSE)
   }
   decoded
 }
@@ -764,6 +1010,50 @@ verdifax_clear_request_key <- function(client) {
 # jsonlite::base64_enc() wraps its output at 72 characters.
 .base64 <- function(bytes) {
   gsub("\n", "", jsonlite::base64_enc(bytes), fixed = TRUE)
+}
+
+# Raw bytes as payload_text when they are UTF-8, or NULL. An R string cannot
+# hold a zero byte, so text holding one is its JSON string literal, of class
+# "json", written verbatim on the wire, with the bytes kept beside it for the
+# payload hash.
+.payload_text_value <- function(bytes) {
+  zero <- which(bytes == as.raw(0))
+  starts <- c(1L, zero + 1L)
+  ends <- c(zero - 1L, length(bytes))
+  parts <- Map(function(from, to) {
+    if (to < from) "" else rawToChar(bytes[from:to])
+  }, starts, ends)
+  parts <- vapply(parts, function(part) {
+    Encoding(part) <- "UTF-8"
+    part
+  }, character(1))
+  if (!all(validUTF8(parts))) {
+    return(NULL)
+  }
+  if (length(parts) == 1) {
+    return(parts)
+  }
+  literals <- vapply(parts, function(part) {
+    json <- as.character(jsonlite::toJSON(part, auto_unbox = TRUE))
+    substr(json, 2, nchar(json) - 1)
+  }, character(1))
+  literal <- paste0("\"", paste(literals, collapse = "\\u0000"), "\"")
+  Encoding(literal) <- "UTF-8"
+  structure(literal, class = "json", verdifax_bytes = bytes)
+}
+
+# An empty list as a named one, which jsonlite writes as the object {}
+# rather than the array []. Anything else is returned unchanged.
+.json_object <- function(value) {
+  if (is.list(value) && length(value) == 0) {
+    return(structure(list(), names = character(0)))
+  }
+  value
+}
+
+# SHA-256 of raw bytes, as 64 lowercase hex characters.
+.sha256_bytes_hex <- function(bytes) {
+  paste(as.character(openssl::sha256(bytes)), collapse = "")
 }
 
 .utf8_bytes <- function(value) {
@@ -782,6 +1072,9 @@ verdifax_clear_request_key <- function(client) {
 # payload_text.
 .payload_hash <- function(body) {
   payload <- body[["payload_text"]]
+  if (inherits(payload, "json") && !is.null(attr(payload, "verdifax_bytes"))) {
+    return(.sha256_bytes_hex(attr(payload, "verdifax_bytes")))
+  }
   if (is.null(payload) || identical(payload, "")) {
     payload <- body[["payload"]]
   }
@@ -823,7 +1116,7 @@ verdifax_clear_request_key <- function(client) {
 # signing does not change how any value is written. The text is UTF-8
 # whatever the locale, and this is the only time it is serialized.
 .request_text <- function(body) {
-  text <- as.character(jsonlite::toJSON(body, auto_unbox = TRUE, digits = 22, null = "null"))
+  text <- as.character(jsonlite::toJSON(body, auto_unbox = TRUE, digits = 22, null = "null", json_verbatim = TRUE))
   Encoding(text) <- "UTF-8"
   text
 }
@@ -865,13 +1158,41 @@ verdifax_clear_request_key <- function(client) {
   ))
 }
 
+# The payload hash of a request's JSON text, as the server computes it. A
+# zero byte in payload_text, written \u0000, is kept: jsonlite would end the
+# string there, so each one is read as a private-use character the text
+# does not hold and turned back into a zero byte before hashing.
+.text_payload_hash <- function(text) {
+  marker <- NULL
+  for (code in 0xE000:0xF8FF) {
+    candidate <- intToUtf8(code)
+    escaped <- sprintf("\\u%04x", code)
+    if (!grepl(candidate, text, fixed = TRUE) && !grepl(escaped, tolower(text), fixed = TRUE)) {
+      marker <- candidate
+      break
+    }
+  }
+  if (is.null(marker)) {
+    stop("the request text cannot be read to hash its payload", call. = FALSE)
+  }
+  # A \u0000 escape is one preceded by an even number of backslashes.
+  safe <- gsub("(?<!\\\\)((?:\\\\\\\\)*)\\\\u0000", paste0("\\1\\\\", substring(escaped, 2)), text, perl = TRUE)
+  request <- jsonlite::fromJSON(safe, simplifyVector = FALSE)
+  payload <- request[["payload_text"]]
+  if (!is.character(payload) || !grepl(marker, payload, fixed = TRUE)) {
+    return(.payload_hash(jsonlite::fromJSON(text, simplifyVector = FALSE)))
+  }
+  parts <- strsplit(paste0(enc2utf8(payload), marker), marker, fixed = TRUE)[[1]]
+  .sha256_bytes_hex(Reduce(function(a, b) c(a, as.raw(0), b), lapply(parts, .utf8_bytes)))
+}
+
 # Every value comes from the text itself, so what is signed is what the
 # server will read, in any locale and with nothing rebuilt.
 .signed_text_preimage <- function(text, signed_at, nonce) {
   request <- jsonlite::fromJSON(text, simplifyVector = FALSE)
   .request_preimage_v2(
     body_hash = .sha256_hex(text),
-    payload_hash = .payload_hash(request),
+    payload_hash = .text_payload_hash(text),
     program_id = .request_field(request, "program_id"),
     route_id = .request_field(request, "route_id"),
     registry_record_hash = .request_field(request, "registry_record_hash"),
@@ -963,7 +1284,19 @@ verdifax_clear_request_key <- function(client) {
   verdifax_validate_hex64(registry_record_hash, "registry_record_hash")
   verdifax_validate_route_id(route_id)
   if (is.null(payload)) {
-    stop("payload must be character or raw")
+    .invalid("payload must be character or raw")
+  }
+  # An empty payload would leave the request with no payload at all, which
+  # the server refuses ("payload or payload_text required").
+  if (is.character(payload) && (length(payload) != 1 || is.na(payload) || !nzchar(payload))) {
+    .invalid("payload must be a single non-empty string, or a non-empty raw vector")
+  }
+  if (is.raw(payload) && length(payload) == 0) {
+    .invalid("payload must be a single non-empty string, or a non-empty raw vector")
+  }
+  if (!is.null(ai_output_text) &&
+      (!is.character(ai_output_text) || length(ai_output_text) != 1 || is.na(ai_output_text))) {
+    .invalid("ai_output_text must be a single string, or NULL")
   }
   .refuse_origin_hashes(request_substance)
   .execute_fields(
@@ -991,7 +1324,7 @@ verdifax_clear_request_key <- function(client) {
   for (name in c("source_ip_hash", "user_agent_hash")) {
     value <- origin[[name]]
     if (!is.null(value) && !identical(value, "")) {
-      stop(
+      .invalid(
         "request_substance$origin$source_ip_hash and user_agent_hash are ",
         "computed by the server and cannot be supplied",
         call. = FALSE
@@ -1011,11 +1344,11 @@ verdifax_clear_request_key <- function(client) {
 # refused here, before sending, as the server refuses it.
 .attested_block <- function(context) {
   if (!is.list(context) || (length(context) > 0 && is.null(names(context)))) {
-    stop("attested_context must be a named list", call. = FALSE)
+    .invalid("attested_context must be a named list", call. = FALSE)
   }
   unknown <- setdiff(names(context), .ATTESTED_CONTEXT_FIELDS)
   if (length(unknown) > 0) {
-    stop(
+    .invalid(
       "attested_context has an unknown field: ", paste(unknown, collapse = ", "),
       call. = FALSE
     )
@@ -1040,7 +1373,7 @@ verdifax_clear_request_key <- function(client) {
       (length(bytes) == 0 || (bytes[1] != 0x20 && bytes[length(bytes)] != 0x20))
   }
   if (!ok) {
-    stop(
+    .invalid(
       "attested_context$", name, " must be a single string of at most ", .CLIENT_FIELD_MAX_BYTES,
       " bytes of printable ASCII with no leading or trailing space",
       call. = FALSE
@@ -1083,18 +1416,17 @@ verdifax_clear_request_key <- function(client) {
   if (is.character(payload)) {
     body$payload_text <- payload
   } else if (is.raw(payload)) {
-    # Best-effort: try UTF-8 decode first; fall back to base64.
-    text <- tryCatch(
-      rawToChar(payload),
-      error = function(e) NA_character_
-    )
-    if (!is.na(text) && validUTF8(text)) {
+    # Bytes that are UTF-8 go as payload_text, zero bytes included, and any
+    # others as unwrapped standard base64, as the other SDKs send them, so
+    # the same bytes give the same payload hash and record in every SDK.
+    text <- .payload_text_value(payload)
+    if (!is.null(text)) {
       body$payload_text <- text
     } else {
-      body$payload <- jsonlite::base64_enc(payload)
+      body$payload <- .base64(payload)
     }
   } else if (!is.null(payload)) {
-    stop("payload must be character or raw")
+    .invalid("payload must be character or raw")
   }
 
   if (!is.null(ai_output_text) && nzchar(ai_output_text)) {
@@ -1123,11 +1455,12 @@ verdifax_clear_request_key <- function(client) {
     body$reproducibility_context <- ctx
   }
 
-  # A NULL block stays out of the list, so it stays off the wire.
-  body$request_substance <- request_substance
-  body$authorization_chain <- authorization_chain
-  body$regulatory_scaffolding <- regulatory_scaffolding
-  body$causal_graph <- causal_graph
+  # A NULL block stays out of the list, so it stays off the wire. An empty
+  # list() is an empty block, sent as the JSON object {}, not as [].
+  body$request_substance <- .json_object(request_substance)
+  body$authorization_chain <- .json_object(authorization_chain)
+  body$regulatory_scaffolding <- .json_object(regulatory_scaffolding)
+  body$causal_graph <- .json_object(causal_graph)
 
   if (!is.null(job)) {
     body$job <- .job_block(job)

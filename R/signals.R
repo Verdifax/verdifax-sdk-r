@@ -67,7 +67,7 @@
 
 .signal_after <- function(after) {
   if (!.is_whole(after) || after < 0 || after > .SIGNAL_MAX_SEQUENCE) {
-    stop("after must be a whole number of 0 or more, the last sequence read", call. = FALSE)
+    .invalid("after must be a whole number of 0 or more, the last sequence read", call. = FALSE)
   }
   as.vector(after)
 }
@@ -77,14 +77,14 @@
     return(NULL)
   }
   if (!.is_whole(limit) || limit < 1 || limit > max) {
-    stop("limit must be a whole number from 1 to ", max, ", or NULL", call. = FALSE)
+    .invalid("limit must be a whole number from 1 to ", max, ", or NULL", call. = FALSE)
   }
   as.vector(limit)
 }
 
 .signal_wait <- function(wait) {
   if (!.is_whole(wait) || wait < 0 || wait > .SIGNAL_WAIT_MAX_SEC) {
-    stop("wait must be a whole number of seconds from 0 to ", .SIGNAL_WAIT_MAX_SEC, call. = FALSE)
+    .invalid("wait must be a whole number of seconds from 0 to ", .SIGNAL_WAIT_MAX_SEC, call. = FALSE)
   }
   as.vector(wait)
 }
@@ -92,7 +92,7 @@
 .webhook_url <- function(url) {
   if (!is.character(url) || length(url) != 1 || is.na(url) ||
       !startsWith(url, "https://") || nchar(url) <= nchar("https://")) {
-    stop("url must be a single string starting with https://", call. = FALSE)
+    .invalid("url must be a single string starting with https://", call. = FALSE)
   }
   as.vector(url)
 }
@@ -104,14 +104,14 @@
     return(NULL)
   }
   if (!is.character(types) || anyNA(types) || !all(types %in% .SIGNAL_KINDS)) {
-    stop(
+    .invalid(
       "types must be signal kinds, each one of ", paste(.SIGNAL_KINDS, collapse = ", "),
       ", or NULL for every kind",
       call. = FALSE
     )
   }
   if (anyDuplicated(types) > 0) {
-    stop("types names a kind twice", call. = FALSE)
+    .invalid("types names a kind twice", call. = FALSE)
   }
   as.list(as.vector(types))
 }
@@ -121,7 +121,7 @@
 .signal_kind <- function(kind) {
   if (!is.character(kind) || length(kind) != 1 || is.na(kind) ||
       any(.utf8_bytes(kind) == as.raw(0))) {
-    stop("kind must be a single string with no zero byte, for example run.refused", call. = FALSE)
+    .invalid("kind must be a single string with no zero byte, for example run.refused", call. = FALSE)
   }
   as.vector(kind)
 }
@@ -245,11 +245,18 @@
 #'   event's hash), `stated_at`, `head_statement_hash` and `anchor`, its
 #'   entry on the public log. The head is not an event. `verdifax-verify
 #'   --signals` checks a saved feed against it, so a feed cut short before
-#'   a later event fails.
+#'   a later event fails. A head without that form (a missing field, an
+#'   account other than `account-N`, a sequence below 1, a hash that is not
+#'   64 lowercase hex characters) stops the call, as in the Python SDK.
 #'
 #' @export
 verdifax_get_signals <- function(client, after = 0, limit = NULL, wait = 0, as_owner = FALSE) {
-  .perform(.signals_request(client, after, limit, wait, as_owner))
+  page <- .perform(.signals_request(client, after, limit, wait, as_owner))
+  problem <- .feed_head_problem(if (is.list(page)) page[["head"]])
+  if (!is.null(problem)) {
+    stop("the server's page holds a head ", problem, call. = FALSE)
+  }
+  page
 }
 
 # The error raised when following stops, holding the last sequence handled
@@ -327,7 +334,50 @@ verdifax_get_signals <- function(client, after = 0, limit = NULL, wait = 0, as_o
     stop(.follow_error(place, "the server's page holds a head that is not an object", head = head,
                        after_event_hash = handled_hash))
   }
+  problem <- .feed_head_problem(read)
+  if (!is.null(problem)) {
+    stop(.follow_error(place, paste0("the server's page holds a head ", problem), head = head,
+                       after_event_hash = handled_hash))
+  }
   invisible(TRUE)
+}
+
+# What is wrong with a page's head, or NULL when it is absent or has the
+# form of a verdifax.feed-head.v1 statement, checked as the Python SDK
+# checks it: the format, the account, a sequence above 0, the two hashes,
+# stated_at and, when present, an anchor object.
+.feed_head_problem <- function(head) {
+  if (is.null(head)) {
+    return(NULL)
+  }
+  if (!is.list(head) || is.null(names(head))) {
+    return("that is not an object")
+  }
+  if (!identical(head[["format"]], "verdifax.feed-head.v1")) {
+    return("that is not verdifax.feed-head.v1")
+  }
+  account <- head[["account"]]
+  if (!is.character(account) || length(account) != 1 || is.na(account) ||
+      !grepl(.SIGNAL_ACCOUNT_PATTERN, account)) {
+    return("with no usable account")
+  }
+  sequence <- head[["sequence"]]
+  if (!.is_whole(sequence) || sequence <= 0) {
+    return("with no usable sequence")
+  }
+  for (name in c("head_hash", "head_statement_hash")) {
+    if (!.is_hex64(head[[name]])) {
+      return(paste0("with no usable ", name))
+    }
+  }
+  stated_at <- head[["stated_at"]]
+  if (!is.character(stated_at) || length(stated_at) != 1 || is.na(stated_at) || !nzchar(stated_at)) {
+    return("with no usable stated_at")
+  }
+  if (!is.null(head[["anchor"]]) && (!is.list(head[["anchor"]]) || is.null(names(head[["anchor"]])))) {
+    return("whose anchor is not an object")
+  }
+  NULL
 }
 
 #' Follow the account's signal feed, calling a function on each event.
@@ -379,7 +429,7 @@ verdifax_get_signals <- function(client, after = 0, limit = NULL, wait = 0, as_o
 #'   stops following as an error of `handler` does.
 #' @param after_event_hash Optional `event_hash` of event `after`, 64
 #'   lowercase hex characters, as you saved it with that event's sequence.
-#'   Anything else is refused before any request. `NULL` keeps no head until
+#'   Anything else is refused before any request. `NULL` or `""` keeps no head until
 #'   `handler` has handled an event.
 #'
 #' @return The last sequence handled, invisibly, once `handler` returns
@@ -390,10 +440,14 @@ verdifax_get_signals <- function(client, after = 0, limit = NULL, wait = 0, as_o
 verdifax_follow_signals <- function(client, handler, after = 0, wait = 25, as_owner = FALSE,
                                     on_head = NULL, after_event_hash = NULL) {
   if (!is.function(handler)) {
-    stop("handler must be a function of one event", call. = FALSE)
+    .invalid("handler must be a function of one event", call. = FALSE)
   }
   if (!is.null(on_head) && !is.function(on_head)) {
-    stop("on_head must be a function of one feed head, or NULL", call. = FALSE)
+    .invalid("on_head must be a function of one feed head, or NULL", call. = FALSE)
+  }
+  # An empty after_event_hash is none, as in the Python and Node SDKs.
+  if (identical(as.vector(after_event_hash), "")) {
+    after_event_hash <- NULL
   }
   if (!is.null(after_event_hash)) {
     verdifax_validate_hex64(after_event_hash, "after_event_hash")
@@ -562,7 +616,7 @@ verdifax_create_webhook <- function(client, url, types = NULL, account_id = NULL
   .check_owner_account_label(account_id)
   signer <- .active_signer(client)
   if (is.null(signer)) {
-    stop(.OWNER_CHANGE_UNSIGNED, call. = FALSE)
+    .invalid(.OWNER_CHANGE_UNSIGNED, call. = FALSE)
   }
   account <- .owner_account_label(client, account_id)
   value <- verdifax_webhook_value(body$url, body$types)
@@ -610,7 +664,7 @@ verdifax_delete_webhook <- function(client, id, account_id = NULL) {
   .check_owner_account_label(account_id)
   signer <- .active_signer(client)
   if (is.null(signer)) {
-    stop(.OWNER_CHANGE_UNSIGNED, call. = FALSE)
+    .invalid(.OWNER_CHANGE_UNSIGNED, call. = FALSE)
   }
   hooks <- verdifax_list_webhooks(client)$webhooks
   hook <- NULL
@@ -656,20 +710,42 @@ verdifax_list_webhook_deliveries <- function(client, id, limit = NULL) {
   )
 }
 
-# One header, found whatever the case of its name.
-.webhook_header <- function(headers, name) {
+# One header, found whatever the case of its name. A header given on several
+# lines with the same value is read once, and with two values is refused,
+# except where `join` is TRUE: then the lines are joined with a space, the
+# way HTTP combines repeated header lines.
+.webhook_header <- function(headers, name, join = FALSE) {
   found <- which(tolower(names(headers)) == name)
   if (length(found) == 0) {
     stop(.webhook_error(paste0("the ", name, " header is missing")))
   }
-  if (length(found) > 1) {
-    stop(.webhook_error(paste0("the ", name, " header is given more than once")))
+  values <- vapply(found, function(i) {
+    value <- headers[[i]]
+    if (!is.character(value) || length(value) != 1 || is.na(value) || !nzchar(value)) {
+      stop(.webhook_error(paste0("the ", name, " header must be a single non-empty string")))
+    }
+    as.vector(value)
+  }, character(1))
+  if (join) {
+    return(paste(values, collapse = " "))
   }
-  value <- headers[[found]]
-  if (!is.character(value) || length(value) != 1 || is.na(value) || !nzchar(value)) {
-    stop(.webhook_error(paste0("the ", name, " header must be a single non-empty string")))
+  if (length(unique(values)) > 1) {
+    stop(.webhook_error(paste0("the ", name, " header is given more than once with two values")))
   }
-  as.vector(value)
+  values[[1]]
+}
+
+# TRUE when `digits`, ASCII digits only, is a value that fits a signed 64-bit
+# integer. Compared as text, so no value is rounded on the way.
+.fits_int64 <- function(digits) {
+  digits <- sub("^0+", "", digits)
+  if (nchar(digits) != 19) {
+    return(nchar(digits) < 19)
+  }
+  given <- utf8ToInt(digits)
+  most <- utf8ToInt("9223372036854775807")
+  differ <- which(given != most)
+  length(differ) == 0 || given[[differ[[1]]]] < most[[differ[[1]]]]
 }
 
 # Strict base64, decoded, or NULL.
@@ -681,13 +757,18 @@ verdifax_list_webhook_deliveries <- function(client, id, limit = NULL) {
   if (length(raw) == 0) NULL else raw
 }
 
-# The secret's bytes. The secret itself never appears in a message.
+# The secret's bytes. The base64 may omit its "=" padding. The secret itself
+# never appears in a message.
 .webhook_secret <- function(secret) {
   if (!is.character(secret) || length(secret) != 1 || is.na(secret) ||
       !startsWith(secret, .WEBHOOK_SECRET_PREFIX)) {
     stop(.webhook_error("the secret must be a single string starting with whsec_"))
   }
-  key <- .base64_strict(substring(secret, nchar(.WEBHOOK_SECRET_PREFIX) + 1))
+  encoded <- substring(secret, nchar(.WEBHOOK_SECRET_PREFIX) + 1)
+  if (grepl("^[A-Za-z0-9+/]+$", encoded) && nchar(encoded) %% 4 != 1) {
+    encoded <- paste0(encoded, strrep("=", (4 - nchar(encoded) %% 4) %% 4))
+  }
+  key <- .base64_strict(encoded)
   if (is.null(key)) {
     stop(.webhook_error("the secret after whsec_ must be base64"))
   }
@@ -731,8 +812,12 @@ verdifax_list_webhook_deliveries <- function(client, id, limit = NULL) {
 #' `webhook-timestamp` header, a dot and the raw body bytes, and its
 #' HMAC-SHA256 under the secret's bytes must match one of the `v1,` entries
 #' in the `webhook-signature` header. Each signature is compared in constant
-#' time. A timestamp more than `tolerance_seconds` from `now`, in either
-#' direction, is refused. Header names are matched whatever their case. The
+#' time. The timestamp is whole seconds in ASCII digits, leading zeros
+#' allowed, and must fit a signed 64-bit integer; one more than
+#' `tolerance_seconds` from `now`, in either direction, is refused. Header
+#' names are matched whatever their case. A header given twice with the same
+#' value is read once and with two values is refused, except
+#' `webhook-signature`, whose lines are joined with a space. The
 #' body must be a JSON object whose top-level `id` is a string equal to the
 #' `webhook-id` header.
 #'
@@ -744,7 +829,8 @@ verdifax_list_webhook_deliveries <- function(client, id, limit = NULL) {
 #'   string holding exactly those bytes. Pass the body before any JSON
 #'   parsing: parsed and written again, it no longer matches.
 #' @param secret The webhook's secret from `verdifax_create_webhook()`,
-#'   `whsec_` and base64. It is never shown in a message.
+#'   `whsec_` and base64, with or without its `=` padding. It is never
+#'   shown in a message.
 #' @param tolerance_seconds How far the timestamp may be from `now`, in
 #'   seconds. Defaults to 300.
 #' @param now The time to check against, a POSIXct time or seconds since
@@ -769,8 +855,8 @@ verdifax_verify_webhook <- function(headers, body, secret, tolerance_seconds = .
   }
   id <- .webhook_header(headers, "webhook-id")
   timestamp <- .webhook_header(headers, "webhook-timestamp")
-  signature <- .webhook_header(headers, "webhook-signature")
-  if (!grepl("^[0-9]{1,15}$", timestamp)) {
+  signature <- .webhook_header(headers, "webhook-signature", join = TRUE)
+  if (!grepl("^[0-9]+$", timestamp) || !.fits_int64(timestamp)) {
     stop(.webhook_error("the webhook-timestamp header must be whole seconds since 1970"))
   }
   if (abs(now - as.numeric(timestamp)) > tolerance_seconds) {
@@ -837,10 +923,10 @@ verdifax_signal_event_hash <- function(kind, entry_hash, account, sequence, prev
   verdifax_validate_hex64(entry_hash, "entry_hash")
   if (!is.character(account) || length(account) != 1 || is.na(account) ||
       !grepl(.SIGNAL_ACCOUNT_PATTERN, account)) {
-    stop("account must be an account, for example account-7", call. = FALSE)
+    .invalid("account must be an account, for example account-7", call. = FALSE)
   }
   if (!.is_whole(sequence) || sequence < 1 || sequence > .SIGNAL_MAX_SEQUENCE) {
-    stop("sequence must be a positive whole number", call. = FALSE)
+    .invalid("sequence must be a positive whole number", call. = FALSE)
   }
   verdifax_validate_hex64(previous_signal_hash, "previous_signal_hash")
   preimage <- .join_with_zero(list(
@@ -899,11 +985,12 @@ verdifax_get_failure_receipt <- function(client, run_id) {
 #' @param events A list of feed events, as `verdifax_get_signals()` returns
 #'   in its `events`.
 #'
-#' @return An integer vector of run ids.
+#' @return A vector of run ids: integer while every id fits R's integer
+#'   range, otherwise numeric, so an id above 2,147,483,647 is kept exactly.
 #'
 #' @export
 verdifax_pending_signoffs <- function(events) {
-  order <- integer(0)
+  order <- numeric(0)
   latest_job <- list()
   latest_record <- list()
   deleted <- numeric(0)
@@ -916,7 +1003,7 @@ verdifax_pending_signoffs <- function(events) {
         stop("verdifax: the run.sealed entry of event ", e$id, " names no run", call. = FALSE)
       }
       if (isTRUE(entry$signoff_required) && !(run %in% order)) {
-        order <- c(order, as.integer(run))
+        order <- c(order, as.numeric(run))
       }
     } else if (identical(data$kind, "run.deleted")) {
       run <- entry$run_id
@@ -942,5 +1029,8 @@ verdifax_pending_signoffs <- function(events) {
   keep <- vapply(order, function(run) {
     !(run %in% deleted) && !identical(in_force(run), "approve")
   }, logical(1))
-  order[keep]
+  pending <- order[keep]
+  # Integer, as before, while every id fits; as.integer() would turn a larger
+  # one into NA.
+  if (all(pending <= .Machine$integer.max)) as.integer(pending) else pending
 }

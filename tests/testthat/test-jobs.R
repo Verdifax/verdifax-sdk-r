@@ -36,9 +36,11 @@ record <- function(hash) {
   json_response(sprintf("{\"ok\":true,\"run_id\":1,\"record_hash\":\"%s\"}", hash))
 }
 
+# A PEPG deny carries its sealed receipt beside the hash, as the server sends it.
 refused <- function(hash, status = 422) {
   json_response(sprintf(
-    "{\"ok\":false,\"run_id\":2,\"record_hash\":\"%s\",\"error\":\"policy denied\"}", hash
+    "{\"ok\":false,\"run_id\":2,\"record_hash\":\"%s\",\"error\":\"policy denied\",\"error_stage\":\"PEPG\",\"deny_receipt\":{\"envelope_id\":\"env-1\",\"hash\":\"%s\"}}",
+    hash, hash
   ), status)
 }
 

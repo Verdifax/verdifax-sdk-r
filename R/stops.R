@@ -29,7 +29,7 @@
 
 .stop_choice <- function(value, name, choices) {
   if (!is.character(value) || length(value) != 1 || is.na(value) || !value %in% choices) {
-    stop(name, " must be ", paste0("\"", choices, "\"", collapse = " or "), call. = FALSE)
+    .invalid(name, " must be ", paste0("\"", choices, "\"", collapse = " or "), call. = FALSE)
   }
   as.vector(value)
 }
@@ -41,7 +41,7 @@
   }
   if (!is.character(reason) || length(reason) != 1 || is.na(reason) || !validUTF8(enc2utf8(reason)) ||
       length(.utf8_bytes(reason)) > .STOP_REASON_MAX_BYTES) {
-    stop("reason must be a single string of at most ", .STOP_REASON_MAX_BYTES, " bytes of UTF-8", call. = FALSE)
+    .invalid("reason must be a single string of at most ", .STOP_REASON_MAX_BYTES, " bytes of UTF-8", call. = FALSE)
   }
   enc2utf8(as.vector(reason))
 }
@@ -80,17 +80,17 @@ verdifax_account_stop_subject <- function(action, key_id, signoffs = NULL, webho
   parts <- c(action, paste0("key=", .require_id(key_id, "key_id")))
   if (action == "stop") {
     if (!is.null(lifts_sequence)) {
-      stop("a stop names no lifts_sequence; a resume lifts a stop", call. = FALSE)
+      .invalid("a stop names no lifts_sequence; a resume lifts a stop", call. = FALSE)
     }
     parts <- c(parts,
                paste0("signoffs=", .stop_choice(signoffs %||% "accept", "signoffs", .STOP_SIGNOFFS)),
                paste0("webhooks=", .stop_choice(webhooks %||% "continue", "webhooks", .STOP_WEBHOOKS)))
   } else {
     if (!is.null(signoffs) || !is.null(webhooks)) {
-      stop("a resume names no scope (signoffs, webhooks)", call. = FALSE)
+      .invalid("a resume names no scope (signoffs, webhooks)", call. = FALSE)
     }
     if (is.null(lifts_sequence)) {
-      stop("a resume names lifts_sequence, the feed place of the stop it lifts", call. = FALSE)
+      .invalid("a resume names lifts_sequence, the feed place of the stop it lifts", call. = FALSE)
     }
     parts <- c(parts, paste0("lifts=", .require_id(lifts_sequence, "lifts_sequence")))
   }
@@ -207,7 +207,7 @@ verdifax_stop_account <- function(client, signoffs = "accept", webhooks = "conti
   webhooks <- .stop_choice(webhooks, "webhooks", .STOP_WEBHOOKS)
   reason <- .stop_reason(reason)
   if (!is.logical(unsigned) || length(unsigned) != 1 || is.na(unsigned)) {
-    stop("unsigned must be TRUE or FALSE", call. = FALSE)
+    .invalid("unsigned must be TRUE or FALSE", call. = FALSE)
   }
   body <- list(signoffs = signoffs, webhooks = webhooks)
   if (nzchar(reason)) {
@@ -221,7 +221,7 @@ verdifax_stop_account <- function(client, signoffs = "accept", webhooks = "conti
     if (!is.null(key_id)) .require_id(key_id, "key_id")
     signer <- .active_signer(client)
     if (is.null(signer)) {
-      stop(.STOP_UNSIGNED_NEEDS_KEY, call. = FALSE)
+      .invalid(.STOP_UNSIGNED_NEEDS_KEY, call. = FALSE)
     }
     account <- .owner_account_label(client, account_id)
     key_id <- .owner_key_id(client, key_id)
@@ -262,7 +262,7 @@ verdifax_resume_account <- function(client, lifts_sequence = NULL, reason = NULL
   .check_owner_account_label(account_id)
   signer <- .active_signer(client)
   if (is.null(signer)) {
-    stop(.RESUME_NEEDS_KEY, call. = FALSE)
+    .invalid(.RESUME_NEEDS_KEY, call. = FALSE)
   }
   if (is.null(lifts_sequence)) {
     holds <- verdifax_get_account_stop(client)[["holds"]]

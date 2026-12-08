@@ -15,7 +15,7 @@
   valid <- is.character(value) && length(value) == 1 && !is.na(value) &&
     validUTF8(value) && grepl("^[A-Za-z0-9._:-]{1,128}\\z", value, perl = TRUE)
   if (!valid) {
-    stop(
+    .invalid(
       name, " must be 1 to 128 letters, digits, dots, underscores, colons or dashes",
       call. = FALSE
     )
@@ -40,7 +40,7 @@
   }
   values <- unlist(hashes)
   if (!.is_string_list(hashes) || anyNA(values)) {
-    stop(name, " must be a list of hash strings", call. = FALSE)
+    .invalid(name, " must be a list of hash strings", call. = FALSE)
   }
   if (length(values) == 0) {
     return(NULL)
@@ -50,20 +50,20 @@
 
 .job_block <- function(job) {
   if (!is.list(job) || is.null(names(job))) {
-    stop("job must be a named list", call. = FALSE)
+    .invalid("job must be a named list", call. = FALSE)
   }
   unknown <- setdiff(names(job), .JOB_BLOCK_FIELDS)
   if (length(unknown) > 0) {
-    stop("job has an unknown field: ", paste(unknown, collapse = ", "), call. = FALSE)
+    .invalid("job has an unknown field: ", paste(unknown, collapse = ", "), call. = FALSE)
   }
   if (anyDuplicated(names(job)) > 0) {
-    stop("job names a field twice", call. = FALSE)
+    .invalid("job names a field twice", call. = FALSE)
   }
   .check_job_name(job[["job_id"]], "job_id")
   .check_job_name(job[["step_id"]], "step_id")
   final <- job[["final"]]
   if (!is.null(final) && (!is.logical(final) || length(final) != 1 || is.na(final))) {
-    stop("job final must be TRUE or FALSE", call. = FALSE)
+    .invalid("job final must be TRUE or FALSE", call. = FALSE)
   }
   block <- list(job_id = job[["job_id"]], step_id = job[["step_id"]])
   block$previous_record_hashes <- .job_hash_list(
@@ -80,7 +80,7 @@
 #'
 #' Run each step with `verdifax_job_step()`. `job$record_hashes` is a named
 #' character vector from step id to record hash, and it includes refused
-#' and halted steps. With a signing key, `job$signed_requests` holds each
+#' and halted steps, not failed ones. With a signing key, `job$signed_requests` holds each
 #' of those steps' signed text the same way, to keep for
 #' `verdifax-verify --request FILE`.
 #'
@@ -115,17 +115,35 @@ verdifax_job <- function(client, job_id) {
     return(NULL)
   }
   if (!is.character(after)) {
-    stop("after must name step ids in this job", call. = FALSE)
+    .invalid("after must name step ids in this job", call. = FALSE)
   }
   unknown <- setdiff(after, names(job$record_hashes))
   if (length(unknown) > 0) {
-    stop(
+    .invalid(
       "after names a step that is not in this job: ",
       paste(unknown, collapse = ", "),
       call. = FALSE
     )
   }
   unname(job$record_hashes[after])
+}
+
+# Whether a refused call's error is a step of the job: it left a record, and
+# its body carries a stored deny, halt or attestation-gap receipt (the
+# receipt and a run_id above 0), which the server puts in the job as the
+# step. A receipt with no stored run (run_id 0 or missing, when the server
+# could not store it) and any other error, a failed run at any stage
+# included, leave the step free, and the server gives it back.
+.job_step_recorded <- function(error) {
+  !is.null(error$record_hash) && !is.null(error$sealed_receipt) && .error_stored_run(error)
+}
+
+# TRUE when the error body's run_id is a number above 0.
+.error_stored_run <- function(error) {
+  tryCatch({
+    run_id <- jsonlite::fromJSON(httr2::resp_body_string(error$resp), simplifyVector = FALSE)[["run_id"]]
+    is.numeric(run_id) && length(run_id) == 1 && !is.na(run_id) && run_id > 0
+  }, error = function(e) FALSE)
 }
 
 .record_job_step <- function(job, step_id, record_hash, signed_request) {
@@ -144,7 +162,7 @@ verdifax_job <- function(client, job_id) {
   allowed <- setdiff(names(formals(verdifax_attest)), c("client", "job"))
   unknown <- setdiff(names(arguments), c("", allowed))
   if (length(unknown) > 0) {
-    stop(
+    .invalid(
       "verdifax_job_step has an unknown argument: ",
       paste(unknown, collapse = ", "),
       call. = FALSE
@@ -155,9 +173,15 @@ verdifax_job <- function(client, job_id) {
 
 # The hash a completed step links by. POST /execute holds the manifest hash
 # inside `manifest`, not beside it.
+# The first of record_hash, manifest_hash and manifest$ManifestHash that is
+# a non-empty string: an empty one counts as missing.
 .step_record_hash <- function(result) {
-  result[["record_hash"]] %||% result[["manifest_hash"]] %||%
-    result[["manifest"]][["ManifestHash"]]
+  for (value in list(result[["record_hash"]], result[["manifest_hash"]], result[["manifest"]][["ManifestHash"]])) {
+    if (is.character(value) && length(value) == 1 && !is.na(value) && nzchar(value)) {
+      return(value)
+    }
+  }
+  NULL
 }
 
 #' Run one step of a job.
@@ -166,7 +190,10 @@ verdifax_job <- function(client, job_id) {
 #' and, when signed, its `signed_request`. A refused or halted step is
 #' recorded too, from the error, and then the same error stops the call, so
 #' a later step can still name that step in `after`. A call that left no record, such as a timeout, is not recorded,
-#' and the step before it stays the one the next step follows.
+#' and the step before it stays the one the next step follows. A step whose
+#' run failed (a 422 that carries no stored deny, halt or attestation-gap
+#' receipt, whatever stage it names) is not recorded: the server gives the
+#' step back, so send it again under the same step id.
 #'
 #' @param job A job from `verdifax_job()`.
 #' @param step_id 1 to 128 letters, digits, dots, underscores, colons or
@@ -193,7 +220,7 @@ verdifax_job_step <- function(job,
                               external_previous = NULL,
                               final = FALSE) {
   if (!inherits(job, "verdifax_job")) {
-    stop("job must come from verdifax_job()", call. = FALSE)
+    .invalid("job must come from verdifax_job()", call. = FALSE)
   }
   .check_job_name(step_id, "step_id")
   .check_step_arguments(list(...))
@@ -207,7 +234,7 @@ verdifax_job_step <- function(job,
   result <- withCallingHandlers(
     verdifax_attest(job$client, ..., job = link),
     httr2_http = function(error) {
-      if (!is.null(error$record_hash)) {
+      if (.job_step_recorded(error)) {
         .record_job_step(job, step_id, error$record_hash, error$signed_request)
       }
     }

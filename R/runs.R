@@ -20,9 +20,9 @@
 }
 
 .run_path <- function(run_id, suffix = "") {
-  if (!is.numeric(run_id) || length(run_id) != 1 || is.na(run_id) ||
+  if (!is.numeric(run_id) || length(run_id) != 1 || is.na(run_id) || !is.finite(run_id) ||
       run_id <= 0 || run_id != floor(run_id)) {
-    stop("run_id must be a positive whole number", call. = FALSE)
+    .invalid("run_id must be a positive whole number", call. = FALSE)
   }
   paste0("/runs/", format(run_id, scientific = FALSE, trim = TRUE), suffix)
 }
@@ -210,7 +210,7 @@ verdifax_export_runs_csv <- function(client, from = NULL, to = NULL, job_id = NU
 
 .batch_row <- function(row) {
   if (!is.list(row) || is.null(names(row)) || any(!nzchar(names(row)))) {
-    stop(
+    .invalid(
       "each run must be a named list with the arguments of verdifax_attest()",
       call. = FALSE
     )
@@ -219,7 +219,12 @@ verdifax_export_runs_csv <- function(client, from = NULL, to = NULL, job_id = NU
   # batch, so a misspelt one is refused here, before sending.
   unknown <- setdiff(names(row), .EXECUTE_FIELDS)
   if (length(unknown) > 0) {
-    stop("a run has an unknown field: ", paste(unknown, collapse = ", "), call. = FALSE)
+    .invalid("a run has an unknown field: ", paste(unknown, collapse = ", "), call. = FALSE)
+  }
+  # The server reads payload_text and drops payload when both are given, so
+  # a row holding both is refused rather than losing one of them.
+  if (!is.null(row[["payload"]]) && !is.null(row[["payload_text"]])) {
+    .invalid("a run holds both payload and payload_text; give one of them", call. = FALSE)
   }
   known <- c(
     "payload", "program_id", "route_id", "registry_record_hash",
@@ -246,16 +251,33 @@ verdifax_export_runs_csv <- function(client, from = NULL, to = NULL, job_id = NU
   # A NULL element would reach the wire as {}, and the server would
   # refuse the whole batch instead of this row.
   body <- body[!vapply(body, is.null, logical(1))]
-  c(body, row[setdiff(names(row), known)])
+  # A field built from the row above wins over the same field given as is. A
+  # name twice would reach the wire as "payload_text.1", and the server would
+  # refuse the whole batch.
+  extra <- row[setdiff(names(row), known)]
+  c(body, extra[setdiff(names(extra), names(body))])
 }
 
-# Each result gets the text its row signed. Results line up with rows by
-# position. A result's index is not used, because the server leaves it 0
-# on a row it could not read.
+# Each result gets the text its row signed. The server answers one result
+# per row, in order, with its index, so an answer with another count, a
+# result that is not an object or a result out of place stops the call:
+# pairing it by position would give a result another row's text.
 .add_signed_requests <- function(result, rows) {
   results <- result[["results"]]
-  if (length(results) != length(rows)) {
-    return(result)
+  if (!is.list(results) || !is.null(names(results)) || length(results) != length(rows)) {
+    stop(
+      "the server's batch answer holds ", if (is.list(results)) length(results) else "no list of",
+      " results for the ", length(rows), " runs sent",
+      call. = FALSE
+    )
+  }
+  for (i in seq_along(rows)) {
+    row_result <- results[[i]]
+    index <- if (is.list(row_result)) row_result[["index"]]
+    if (!is.list(row_result) || is.null(names(row_result)) ||
+        !is.numeric(index) || length(index) != 1 || is.na(index) || index != i - 1) {
+      stop("the server's batch answer has no result ", i - 1, " in its place", call. = FALSE)
+    }
   }
   for (i in seq_along(rows)) {
     results[[i]]$signed_request <- rows[[i]][["signed_request"]]
@@ -288,13 +310,13 @@ verdifax_export_runs_csv <- function(client, from = NULL, to = NULL, job_id = NU
 #' @export
 verdifax_execute_batch <- function(client, runs) {
   if (!is.list(runs) || !is.null(names(runs))) {
-    stop("runs must be an unnamed list of rows", call. = FALSE)
+    .invalid("runs must be an unnamed list of rows", call. = FALSE)
   }
   if (length(runs) == 0) {
-    stop("verdifax_execute_batch needs at least one run", call. = FALSE)
+    .invalid("verdifax_execute_batch needs at least one run", call. = FALSE)
   }
   if (length(runs) > .BATCH_MAX_ROWS) {
-    stop(
+    .invalid(
       "verdifax_execute_batch accepts at most ", .BATCH_MAX_ROWS,
       " runs (got ", length(runs), ")",
       call. = FALSE

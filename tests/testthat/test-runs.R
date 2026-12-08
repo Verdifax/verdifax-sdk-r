@@ -31,7 +31,7 @@ json_response <- function(text, status = 200) {
 
 # Runs `code`, answers each request with `respond`, and returns what was
 # sent, decoded from the JSON the request would put on the wire.
-capture <- function(code, respond = function(req) json_response("{\"ok\":true}")) {
+capture <- function(code, respond = function(req) batch_aware_answer(req, json_response("{\"ok\":true}"))) {
   sent <- list()
   mock <- function(req) {
     body <- httr2::req_get_body(req)

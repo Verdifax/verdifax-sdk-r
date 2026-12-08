@@ -1137,8 +1137,8 @@ test_that("missing or malformed headers and arguments say which check failed", {
     headers[[name]] <- NULL
     expect_error(verify_vector(headers = headers), paste("the", name, "header is missing"))
   }
-  headers <- c(vector_headers(), list("Webhook-Id" = .vector$webhook_id))
-  expect_error(verify_vector(headers = headers), "given more than once")
+  headers <- c(vector_headers(), list("Webhook-Id" = "another-id"))
+  expect_error(verify_vector(headers = headers), "given more than once with two values")
   headers <- vector_headers()
   headers[["webhook-timestamp"]] <- "2026-11-07T12:00:00Z"
   expect_error(verify_vector(headers = headers), "whole seconds")
