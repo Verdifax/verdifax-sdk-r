@@ -40,11 +40,11 @@ capture_requests <- function(code) {
       json = as.character(json),
       body = jsonlite::fromJSON(json, simplifyVector = FALSE)
     )
-    httr2::response(
+    batch_aware_answer(req, httr2::response(
       status_code = 200,
       headers = "Content-Type: application/json",
       body = charToRaw("{\"ok\":true}")
-    )
+    ))
   }
   httr2::with_mocked_responses(mock, code)
   sent

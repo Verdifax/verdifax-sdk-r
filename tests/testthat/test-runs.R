@@ -381,11 +381,12 @@ test_that("a signed batch sends an incomplete row for the server to report", {
 test_that("each batch result holds its row's signed text, by position", {
   need_sodium()
   rows <- list(.row, utils::modifyList(.row, list(payload = "other")))
-  # The server leaves index 0 on a row it could not read.
+  # The server gives every result its row's index, a row it could not read
+  # included.
   reply <- paste0(
     "{\"ok\":true,\"total\":2,\"results\":[",
     "{\"index\":0,\"ok\":true,\"record_hash\":\"a\"},",
-    "{\"index\":0,\"ok\":false,\"error\":\"x\"}]}"
+    "{\"index\":1,\"ok\":false,\"error\":\"x\"}]}"
   )
   sent <- capture(
     result <- verdifax_execute_batch(test_client(as.raw(rep(1L, 32))), rows),

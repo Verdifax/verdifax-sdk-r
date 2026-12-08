@@ -1,3 +1,7 @@
+# verdifax 1.19.1
+
+* **Account settings.** `verdifax_set_account_setting()` stops when the server's answer has no `account_change` at all, as the Python, Node and Go SDKs do. An `account_change` of null, which the server returns when the value was already set, is still returned as is.
+
 # verdifax 1.19.0
 
 Retry-After is honored, inputs the SDK refuses before sending are checked by one rule in all four SDKs and stop with their own error class, a failed job step is given back, and webhook headers are read the same way everywhere. Answers that are not what the server sends stop with the SDK's own error.

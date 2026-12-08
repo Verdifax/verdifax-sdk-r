@@ -144,6 +144,11 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 # decision and owner signature that were sent, or the call stops. NULL means
 # the value was already set and nothing was sealed.
 .check_returned_account_change <- function(result, change, body, signer) {
+  # A value already set comes back as account_change null; an answer with no
+  # account_change at all is not that answer, so the call stops.
+  if (!is.list(result) || !("account_change" %in% names(result))) {
+    stop("the server's answer has no account_change", call. = FALSE)
+  }
   record <- result[["account_change"]]
   if (is.null(record)) {
     return(result)
