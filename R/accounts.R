@@ -24,8 +24,33 @@
   # Round 64: whether Verdifax may place its own stop on the account.
   "verdifax-stop" = "setting.verdifax_stop",
   # Whether the owner key reads the account's records.
-  "owner-reads" = "setting.owner_reads"
+  "owner-reads" = "setting.owner_reads",
+  # Whether the account's runs must carry a verified hardware report.
+  "hardware" = "setting.hardware"
 )
+# The hardware platforms a hardware setting may name: "aws-sev-snp" is AMD
+# SEV-SNP on AWS.
+.HARDWARE_PLATFORMS <- c("aws-sev-snp")
+
+# Whether value is a hardware setting the server takes: "required",
+# "not_required", or "required:" followed by known platforms, comma
+# separated, each once.
+.is_hardware_setting <- function(value) {
+  if (!is.character(value) || length(value) != 1 || is.na(value)) {
+    return(FALSE)
+  }
+  if (value %in% c("required", "not_required")) {
+    return(TRUE)
+  }
+  if (!startsWith(value, "required:")) {
+    return(FALSE)
+  }
+  platforms <- strsplit(substring(value, nchar("required:") + 1), ",", fixed = TRUE)[[1]]
+  # strsplit drops a trailing empty piece, so a trailing comma is checked
+  # on the text itself.
+  length(platforms) > 0 && !endsWith(value, ",") &&
+    all(platforms %in% .HARDWARE_PLATFORMS) && !anyDuplicated(platforms)
+}
 # The tools an owner may grant a member key (round 64): the verdifax-mcp tool
 # names and the stop permission. The names in .NEVER_GRANTED are refused with
 # the reason: the owner's powers and an approver's sign-off stay with them.
@@ -81,7 +106,12 @@
 #'   and `owner_keys` (counts of keys not revoked), `chain_id`, the chain
 #'   of the account's policy changes, and the owner's two settings,
 #'   `owner_replacement` and `verdifax_deletion`, and `owner_reads`, each
-#'   `"allowed"` or `"blocked"`, as `verdifax_set_account_setting()` sets them.
+#'   `"allowed"` or `"blocked"`, as `verdifax_set_account_setting()` sets them,
+#'   and `hardware`, the hardware requirement the account's runs run under:
+#'   `value` (`"required"`, `"not_required"` or `"required:"` with platforms)
+#'   and `source` (`"account"` when the owner chose it, `"default"` when the
+#'   owner has not, `"server"` when the server requires hardware for every
+#'   run).
 #'
 #' @export
 verdifax_get_account <- function(client) {
@@ -211,12 +241,17 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #' block. `"owner-reads"` decides whether the owner key reads the account's
 #' records: while `"allowed"` it opens the record, receipts and reports of every run of the
 #' account and the attestation receipts of every key of the account, and it is `"blocked"` until the owner allows it.
+#' `"hardware"` decides whether the account's runs must carry a verified
+#' hardware report: `"required"` (a run whose hardware report fails halts with
+#' no record, leaving only its sealed failure receipt), `"not_required"` (such a run seals without one, and its
+#' record says so) or `"required:aws-sev-snp"` (required, and only from that
+#' platform). Each run's record discloses the requirement it ran under.
 #'
 #' The client's request key, registered with
 #' `verdifax_register_account_request_key()`, signs the change, over
 #' `verdifax.owner-change-signature.v1`, the account's label, the change
 #' (`setting.owner_replacement`, `setting.verdifax_deletion`,
-#' `setting.verdifax_stop` or `setting.owner_reads`), the value,
+#' `setting.verdifax_stop`, `setting.owner_reads` or `setting.hardware`), the value,
 #' the time and a fresh nonce. Verdifax never holds that key, so it cannot
 #' make an owner's change. The server refuses an unsigned change, so a
 #' client without a `signing_key` is refused before any request. The change
@@ -227,9 +262,11 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #'   account's owner key as `api_key` and constructed with the `signing_key`
 #'   registered as its request key.
 #' @param setting `"owner-replacement"`, `"verdifax-deletion"`,
-#'   `"verdifax-stop"` or `"owner-reads"`. Anything else is refused before sending.
-#' @param value `"allowed"` or `"blocked"`. Anything else is refused before
-#'   sending.
+#'   `"verdifax-stop"`, `"owner-reads"` or `"hardware"`. Anything else is
+#'   refused before sending.
+#' @param value `"allowed"` or `"blocked"`; for `"hardware"`, `"required"`,
+#'   `"not_required"` or `"required:"` followed by platforms (`"aws-sev-snp"`),
+#'   comma separated, each once. Anything else is refused before sending.
 #' @param account_id Optional account label the signature covers, for
 #'   example `"account-7"`. When `NULL`, it is read from
 #'   `verdifax_get_account()` first.
@@ -247,9 +284,14 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 verdifax_set_account_setting <- function(client, setting, value, account_id = NULL) {
   if (!is.character(setting) || length(setting) != 1 || is.na(setting) ||
       !setting %in% names(.OWNER_SETTING_CHANGES)) {
-    .invalid("setting must be \"owner-replacement\", \"verdifax-deletion\", \"verdifax-stop\" or \"owner-reads\"", call. = FALSE)
+    .invalid("setting must be \"owner-replacement\", \"verdifax-deletion\", \"verdifax-stop\", \"owner-reads\" or \"hardware\"", call. = FALSE)
   }
-  if (!is.character(value) || length(value) != 1 || is.na(value) ||
+  if (identical(as.vector(setting), "hardware")) {
+    if (!.is_hardware_setting(value)) {
+      .invalid(paste0("hardware value must be \"required\", \"not_required\" or \"required:\" followed by ",
+                      paste(.HARDWARE_PLATFORMS, collapse = ", "), ", comma separated, each once"), call. = FALSE)
+    }
+  } else if (!is.character(value) || length(value) != 1 || is.na(value) ||
       !value %in% .OWNER_SETTING_VALUES) {
     .invalid("value must be \"allowed\" or \"blocked\"", call. = FALSE)
   }

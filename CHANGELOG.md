@@ -1,3 +1,9 @@
+# verdifax 1.20.0
+
+* **Hardware setting.** `verdifax_set_account_setting(client, "hardware", value)` sets whether the account's runs must carry a verified hardware report. `value` is `"required"` (a run whose hardware report fails halts with no record, leaving only its sealed failure receipt), `"not_required"` (such a run seals without one, and its record says so) or `"required:aws-sev-snp"` (required, and only from that platform). The owner key's request key signs `setting.hardware`, like the other settings. A value the server refuses is refused before sending.
+* `verdifax_get_account()` returns `hardware`: the requirement the account's runs run under, `value` and `source` (`"account"` when the owner chose it, `"default"` when the owner has not, `"server"` when the server requires hardware for every run).
+* Each run's record discloses the requirement it ran under as `execution_record$hardware_requirement`; `verdifax-verify` v0.48.0 and later checks it.
+
 # verdifax 1.19.1
 
 * **Account settings.** `verdifax_set_account_setting()` stops when the server's answer has no `account_change` at all, as the Python, Node and Go SDKs do. An `account_change` of null, which the server returns when the value was already set, is still returned as is.

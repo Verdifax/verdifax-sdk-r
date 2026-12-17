@@ -429,6 +429,8 @@ The owner decides two settings, each `"allowed"` or `"blocked"`, which `verdifax
 
 The `owner-reads` setting decides whether the owner key reads the account's records. While it is `allowed`, the owner key opens the record, receipts and reports of every run of the account, and the attestation receipts of every key of the account; it is `blocked` until the owner allows it, and the change is signed and sealed as the others are.
 
+The `hardware` setting decides whether the account's runs must carry a verified hardware report, from verifier v0.48.0's server release on: `required` (a run whose report fails halts with no record, leaving only its sealed failure receipt), `not_required` (such a run seals without one, and its record says so) or `required:aws-sev-snp` (required, and only from that platform). An account that has not chosen follows the server: required on a server with a hardware agent, not required on one without, as on the hosted API today. Each run's record discloses the requirement it ran under, and `verdifax_get_account()` shows it as `hardware`, with its `value` and `source`. The change is signed as `setting.hardware` and sealed as the others are.
+
 ```r
 # The owner blocks both changes Verdifax could make. Each is signed by the
 # owner's request key, sealed and placed in the feed as account.changed.

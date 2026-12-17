@@ -465,6 +465,36 @@ test_that("set_account_setting signs owner-reads over setting.owner_reads", {
   expect_true(sodium::sig_verify(signed, jsonlite::base64_dec(signature$signature), jsonlite::base64_dec(.r64_public_key)))
 })
 
+test_that("set_account_setting signs hardware over setting.hardware with each hardware value", {
+  r64_need_sodium()
+  respond <- function(req) {
+    path <- httr2::url_parse(httr2::req_get_url(req))$path
+    body <- httr2::req_get_body(req)
+    if (path == "/account") return(r64_json(list(ok = TRUE, account_id = "account-7")))
+    r64_json(list(ok = TRUE, setting = "hardware", value = body$value, account_change = list(
+      format = "verdifax.account-change.v1", action = "setting.hardware", decided_by = "owner", value = body$value,
+      owner_signature = c(list(public_key = .r64_public_key), body$owner_signature))))
+  }
+  for (value in c("required", "not_required", "required:aws-sev-snp")) {
+    sent <- r64_capture(verdifax_set_account_setting(r64_client(TRUE), "hardware", value), respond)
+    expect_identical(sent[[2]]$path, "/account/settings/hardware")
+    signature <- sent[[2]]$body$owner_signature
+    fields <- lapply(list("verdifax.owner-change-signature.v1", "account-7", "setting.hardware", value,
+                          signature$signed_at, signature$nonce), function(t) charToRaw(enc2utf8(t)))
+    signed <- Reduce(function(a, b) c(a, as.raw(0), b), fields)
+    expect_true(sodium::sig_verify(signed, jsonlite::base64_dec(signature$signature), jsonlite::base64_dec(.r64_public_key)))
+  }
+})
+
+test_that("set_account_setting refuses a hardware value the server refuses before sending", {
+  for (value in list("allowed", "blocked", "", "Required", "required:", "required:gcp", "required:aws-sev-snp,",
+                     "required:aws-sev-snp,aws-sev-snp", "not_required:aws-sev-snp", NA_character_, 1, c("required", "required"))) {
+    expect_error(verdifax_set_account_setting(r64_client(TRUE), "hardware", value, account_id = "account-7"),
+                 "hardware value must be")
+  }
+  expect_error(verdifax_set_account_setting(r64_client(TRUE), "owner-reads", "required", account_id = "account-7"),
+               "value must be")
+})
 
 # ── A sign-off refused during a stop ────────────────────────────────────────
 
