@@ -26,7 +26,10 @@
   # Whether the owner key reads the account's records.
   "owner-reads" = "setting.owner_reads",
   # Whether the account's runs must carry a verified hardware report.
-  "hardware" = "setting.hardware"
+  "hardware" = "setting.hardware",
+  # Whether the account skips its restore gaps after a handoff that lost
+  # nothing.
+  "skip-gaps-after-clean-handoff" = "setting.skip_gaps_after_clean_handoff"
 )
 # The hardware platforms a hardware setting may name: "aws-sev-snp" is AMD
 # SEV-SNP on AWS.
@@ -111,7 +114,7 @@
 #'   `value` (`"required"`, `"not_required"` or `"required:"` with platforms)
 #'   and `source` (`"account"` when the owner chose it, `"default"` when the
 #'   owner has not, `"server"` when the server requires hardware for every
-#'   run).
+#'   run), and `skip_gaps_after_clean_handoff`, `"allowed"` or `"blocked"`.
 #'
 #' @export
 verdifax_get_account <- function(client) {
@@ -246,12 +249,18 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #' no record, leaving only its sealed failure receipt), `"not_required"` (such a run seals without one, and its
 #' record says so) or `"required:aws-sev-snp"` (required, and only from that
 #' platform). Each run's record discloses the requirement it ran under.
+#' While `"skip-gaps-after-clean-handoff"` is `"allowed"`, the account skips
+#' its restore gaps after a handoff that lost nothing (the machine that
+#' stopped did so in order, and the restored database holds every place it
+#' had); it is `"blocked"` until the owner allows it, so every chain gets its
+#' gap after every restore.
 #'
 #' The client's request key, registered with
 #' `verdifax_register_account_request_key()`, signs the change, over
 #' `verdifax.owner-change-signature.v1`, the account's label, the change
 #' (`setting.owner_replacement`, `setting.verdifax_deletion`,
-#' `setting.verdifax_stop`, `setting.owner_reads` or `setting.hardware`), the value,
+#' `setting.verdifax_stop`, `setting.owner_reads`, `setting.hardware` or
+#' `setting.skip_gaps_after_clean_handoff`), the value,
 #' the time and a fresh nonce. Verdifax never holds that key, so it cannot
 #' make an owner's change. The server refuses an unsigned change, so a
 #' client without a `signing_key` is refused before any request. The change
@@ -262,7 +271,8 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #'   account's owner key as `api_key` and constructed with the `signing_key`
 #'   registered as its request key.
 #' @param setting `"owner-replacement"`, `"verdifax-deletion"`,
-#'   `"verdifax-stop"`, `"owner-reads"` or `"hardware"`. Anything else is
+#'   `"verdifax-stop"`, `"owner-reads"`, `"hardware"` or
+#'   `"skip-gaps-after-clean-handoff"`. Anything else is
 #'   refused before sending.
 #' @param value `"allowed"` or `"blocked"`; for `"hardware"`, `"required"`,
 #'   `"not_required"` or `"required:"` followed by platforms (`"aws-sev-snp"`),
@@ -284,7 +294,7 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 verdifax_set_account_setting <- function(client, setting, value, account_id = NULL) {
   if (!is.character(setting) || length(setting) != 1 || is.na(setting) ||
       !setting %in% names(.OWNER_SETTING_CHANGES)) {
-    .invalid("setting must be \"owner-replacement\", \"verdifax-deletion\", \"verdifax-stop\", \"owner-reads\" or \"hardware\"", call. = FALSE)
+    .invalid("setting must be \"owner-replacement\", \"verdifax-deletion\", \"verdifax-stop\", \"owner-reads\", \"hardware\" or \"skip-gaps-after-clean-handoff\"", call. = FALSE)
   }
   if (identical(as.vector(setting), "hardware")) {
     if (!.is_hardware_setting(value)) {
