@@ -29,8 +29,12 @@
   "hardware" = "setting.hardware",
   # Whether the account skips its restore gaps after a handoff that lost
   # nothing.
-  "skip-gaps-after-clean-handoff" = "setting.skip_gaps_after_clean_handoff"
+  "skip-gaps-after-clean-handoff" = "setting.skip_gaps_after_clean_handoff",
+  # Whether the account's runs must name a program its owner registered.
+  "program-check" = "setting.program_check"
 )
+# The program-check setting's values.
+.PROGRAM_CHECK_VALUES <- c("required", "not_required")
 # The hardware platforms a hardware setting may name: "aws-sev-snp" is AMD
 # SEV-SNP on AWS.
 .HARDWARE_PLATFORMS <- c("aws-sev-snp")
@@ -254,13 +258,19 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #' stopped did so in order, and the restored database holds every place it
 #' had); it is `"blocked"` until the owner allows it, so every chain gets its
 #' gap after every restore.
+#' `"program-check"` decides whether a run of the account must name an active
+#' record of its own program list (`verdifax_register_account_program()`):
+#' `"required"` (any other run is refused before transport, with no record)
+#' or `"not_required"` (a run takes its program as stated, and its record
+#' says so). An account that has not chosen follows the server; production's
+#' default is `"required"`.
 #'
 #' The client's request key, registered with
 #' `verdifax_register_account_request_key()`, signs the change, over
 #' `verdifax.owner-change-signature.v1`, the account's label, the change
 #' (`setting.owner_replacement`, `setting.verdifax_deletion`,
 #' `setting.verdifax_stop`, `setting.owner_reads`, `setting.hardware` or
-#' `setting.skip_gaps_after_clean_handoff`), the value,
+#' `setting.skip_gaps_after_clean_handoff` or `setting.program_check`), the value,
 #' the time and a fresh nonce. Verdifax never holds that key, so it cannot
 #' make an owner's change. The server refuses an unsigned change, so a
 #' client without a `signing_key` is refused before any request. The change
@@ -271,12 +281,13 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #'   account's owner key as `api_key` and constructed with the `signing_key`
 #'   registered as its request key.
 #' @param setting `"owner-replacement"`, `"verdifax-deletion"`,
-#'   `"verdifax-stop"`, `"owner-reads"`, `"hardware"` or
-#'   `"skip-gaps-after-clean-handoff"`. Anything else is
+#'   `"verdifax-stop"`, `"owner-reads"`, `"hardware"`,
+#'   `"skip-gaps-after-clean-handoff"` or `"program-check"`. Anything else is
 #'   refused before sending.
 #' @param value `"allowed"` or `"blocked"`; for `"hardware"`, `"required"`,
 #'   `"not_required"` or `"required:"` followed by platforms (`"aws-sev-snp"`),
-#'   comma separated, each once. Anything else is refused before sending.
+#'   comma separated, each once; for `"program-check"`, `"required"` or
+#'   `"not_required"`. Anything else is refused before sending.
 #' @param account_id Optional account label the signature covers, for
 #'   example `"account-7"`. When `NULL`, it is read from
 #'   `verdifax_get_account()` first.
@@ -294,9 +305,13 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 verdifax_set_account_setting <- function(client, setting, value, account_id = NULL) {
   if (!is.character(setting) || length(setting) != 1 || is.na(setting) ||
       !setting %in% names(.OWNER_SETTING_CHANGES)) {
-    .invalid("setting must be \"owner-replacement\", \"verdifax-deletion\", \"verdifax-stop\", \"owner-reads\", \"hardware\" or \"skip-gaps-after-clean-handoff\"", call. = FALSE)
+    .invalid("setting must be \"owner-replacement\", \"verdifax-deletion\", \"verdifax-stop\", \"owner-reads\", \"hardware\", \"skip-gaps-after-clean-handoff\" or \"program-check\"", call. = FALSE)
   }
-  if (identical(as.vector(setting), "hardware")) {
+  if (identical(as.vector(setting), "program-check")) {
+    if (!is.character(value) || length(value) != 1 || is.na(value) || !value %in% .PROGRAM_CHECK_VALUES) {
+      .invalid("program-check value must be \"required\" or \"not_required\"", call. = FALSE)
+    }
+  } else if (identical(as.vector(setting), "hardware")) {
     if (!.is_hardware_setting(value)) {
       .invalid(paste0("hardware value must be \"required\", \"not_required\" or \"required:\" followed by ",
                       paste(.HARDWARE_PLATFORMS, collapse = ", "), ", comma separated, each once"), call. = FALSE)

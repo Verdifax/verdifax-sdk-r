@@ -1,3 +1,8 @@
+# verdifax 1.22.0
+
+* **The account's own program list.** `verdifax_register_account_program(client, program_id, program_version, program_hash, hardware_class, routes)` adds a program record to the account's list, `verdifax_revoke_account_program(client, record_hash)` revokes one and `verdifax_list_account_programs(client)` reads the list and the account's program check. The owner key's request key signs `program.registered` or `program.revoked` over the record's hash, which the client computes (`verdifax_program_record_hash()`, the server's `registry.RecordHash`) and checks against the server's answer.
+* **Program-check setting.** `verdifax_set_account_setting(client, "program-check", value)` takes `"required"` (a run must name an active record of its own account's list by its `registry_record_hash`, or it is refused before transport) or `"not_required"` (a run takes its program as stated, and its record says so). An account that has not chosen follows the server; production's default is `"required"`. `verdifax_get_account()` returns `program_check`, with its `value` and `source`; `verdifax-verify` v0.50.0 and later checks the requirement each record discloses.
+
 # verdifax 1.21.0
 
 * **Restore-gap setting.** `verdifax_set_account_setting(client, "skip-gaps-after-clean-handoff", value)` sets whether the account skips its restore gaps after a handoff that lost nothing: the machine that stopped did so in order, and the restored database holds every place it had. `value` is `"blocked"` (the default: every chain gets its gap after every restore) or `"allowed"`. The owner key's request key signs `setting.skip_gaps_after_clean_handoff`, like the other settings.

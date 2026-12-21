@@ -653,3 +653,128 @@ test_that("sign_off raises the sign-off refusal for the attempt it signed", {
   expect_identical(error$signoff_refusal$signature, sent[[2]]$body$signature)
   expect_identical(error$record_hash, strrep("d", 64))
 })
+
+# ── The account's own program list (SDK 1.22.0) ──────────────────────────────
+
+.prog_id <- strrep("a", 64)
+.prog_hash <- strrep("c", 64)
+
+# The server's record hash, written out independently of the SDK.
+prog_written_out <- function(fields, routes) {
+  all <- c(fields, sort(routes, method = "radix"))
+  text <- paste0("program.registry.v1.", paste0(nchar(all, type = "bytes"), ":", all, collapse = ""))
+  paste(as.character(openssl::sha256(charToRaw(enc2utf8(text)))), collapse = "")
+}
+
+prog_owner_verifies <- function(signature, change, subject) {
+  fields <- lapply(list("verdifax.owner-change-signature.v1", "account-7", change, subject,
+                        signature$signed_at, signature$nonce), function(t) charToRaw(enc2utf8(t)))
+  signed <- Reduce(function(a, b) c(a, as.raw(0), b), fields)
+  sodium::sig_verify(signed, jsonlite::base64_dec(signature$signature), jsonlite::base64_dec(.r64_public_key))
+}
+
+prog_server <- function(already = FALSE, tamper = "") {
+  function(req) {
+    path <- httr2::url_parse(httr2::req_get_url(req))$path
+    body <- httr2::req_get_body(req)
+    if (path == "/account") return(r64_json(list(ok = TRUE, account_id = "account-7")))
+    seal <- function(action, value) list(format = "verdifax.account-change.v1", action = action, decided_by = "owner",
+                                         value = value, owner_signature = c(list(public_key = .r64_public_key), body$owner_signature))
+    if (path == "/account/programs" && httr2::req_get_method(req) == "GET") {
+      return(r64_json(list(ok = TRUE, count = 0, records = list(), program_check = list(value = "required", source = "default"))))
+    }
+    if (path == "/account/programs") {
+      hash <- prog_written_out(c(body$program_id, body$program_version, body$program_hash, body$hardware_class), unlist(body$routes))
+      record <- list(program_id = body$program_id, record_hash = if (tamper == "hash") strrep("f", 64) else hash, status = "active")
+      change <- if (already) NULL else seal("program.registered", if (tamper == "value") strrep("e", 64) else hash)
+      return(r64_json(list(ok = TRUE, record = record, account_change = change)))
+    }
+    if (path == "/account/programs/revoke") {
+      return(r64_json(list(ok = TRUE, record_hash = body$record_hash, revoked = TRUE,
+                           account_change = seal(if (tamper == "action") "program.registered" else "program.revoked", body$record_hash))))
+    }
+    r64_json(list(error = "not found"), status = 404)
+  }
+}
+
+test_that("verdifax_program_record_hash is the server's", {
+  # Computed with the orchestrator's registry.RecordHash (Go).
+  expect_identical(verdifax_program_record_hash(.prog_id, "1.0.0", .prog_hash, "NONE_DEVELOPMENT", "route-signed"),
+                   "3593636109f897d53d9b51174a4650731ba8014bb9f68151c728359edd0c463e")
+  expect_identical(verdifax_program_record_hash(.prog_id, "2.0.0-\u00e9", .prog_hash, "SEV_SNP_VM", c("route-z", "route-a")),
+                   "46c3d950d6e644a537ea8c07f3e4eb88bb21c97333e532650bd668048aa225e3")
+  expect_identical(prog_written_out(c(.prog_id, "2.0.0-\u00e9", .prog_hash, "SEV_SNP_VM"), c("route-z", "route-a")),
+                   "46c3d950d6e644a537ea8c07f3e4eb88bb21c97333e532650bd668048aa225e3")
+})
+
+test_that("register_account_program signs the record hash and checks the seal", {
+  r64_need_sodium()
+  want <- prog_written_out(c(.prog_id, "1.0.0", .prog_hash, "SEV_SNP_VM"), c("route-a", "route-b"))
+  sent <- r64_capture(verdifax_register_account_program(r64_client(TRUE), .prog_id, "1.0.0", .prog_hash, "SEV_SNP_VM",
+                                                         c("route-b", "route-a")), prog_server())
+  expect_identical(sent[[2]]$path, "/account/programs")
+  expect_identical(names(sent[[2]]$body), c("program_id", "program_version", "program_hash", "hardware_class", "routes", "owner_signature"))
+  expect_true(prog_owner_verifies(sent[[2]]$body$owner_signature, "program.registered", want))
+  # One route is still sent as a list.
+  one <- r64_capture(verdifax_register_account_program(r64_client(TRUE), .prog_id, "1.0.0", .prog_hash, "SEV_SNP_VM", "route-a"),
+                     prog_server())
+  expect_match(one[[2]]$json, "\"routes\":\\[\"route-a\"\\]")
+  out <- NULL
+  r64_capture(out <- verdifax_register_account_program(r64_client(TRUE), .prog_id, "1.0.0", .prog_hash, "SEV_SNP_VM", "route-a"),
+              prog_server(already = TRUE))
+  expect_null(out$account_change)
+  for (tamper in c("hash", "value")) {
+    expect_error(r64_capture(verdifax_register_account_program(r64_client(TRUE), .prog_id, "1.0.0", .prog_hash, "SEV_SNP_VM", "route-a"),
+                             prog_server(tamper = tamper)))
+  }
+})
+
+test_that("register_account_program refuses a bad record before sending", {
+  bad <- list(
+    list(program_id = toupper(.prog_id)), list(program_hash = substr(.prog_hash, 1, 63)),
+    list(program_version = ""), list(program_version = strrep("v", 65)), list(hardware_class = "SGX"),
+    list(routes = character(0)), list(routes = c("r", "r")), list(routes = strrep("r", 201)),
+    list(routes = paste0("r", 1:257)), list(routes = "")
+  )
+  for (over in bad) {
+    args <- modifyList(list(client = r64_client(FALSE), program_id = .prog_id, program_version = "1.0.0", program_hash = .prog_hash,
+                            hardware_class = "SEV_SNP_VM", routes = "route-a", account_id = "account-7"), over)
+    expect_error(do.call(verdifax_register_account_program, args), "program_id|program_hash|program_version|hardware_class|route")
+  }
+  expect_error(verdifax_register_account_program(r64_client(FALSE), .prog_id, "1.0.0", .prog_hash, "SEV_SNP_VM", "route-a",
+                                                 account_id = "account-7"), "signing_key|request key")
+})
+
+test_that("revoke_account_program signs the record hash and checks the seal", {
+  r64_need_sodium()
+  hash <- strrep("d", 64)
+  sent <- r64_capture(verdifax_revoke_account_program(r64_client(TRUE), hash), prog_server())
+  expect_identical(names(sent[[2]]$body), c("record_hash", "owner_signature"))
+  expect_true(prog_owner_verifies(sent[[2]]$body$owner_signature, "program.revoked", hash))
+  expect_error(r64_capture(verdifax_revoke_account_program(r64_client(TRUE), hash), prog_server(tamper = "action")))
+  expect_error(verdifax_revoke_account_program(r64_client(TRUE), "nothex"), "record_hash")
+})
+
+test_that("list_account_programs reads the records and the check", {
+  out <- NULL
+  r64_capture(out <- verdifax_list_account_programs(r64_client(FALSE)), prog_server())
+  expect_identical(out$program_check$value, "required")
+})
+
+test_that("set_account_setting signs program-check over setting.program_check", {
+  r64_need_sodium()
+  respond <- function(req) {
+    path <- httr2::url_parse(httr2::req_get_url(req))$path
+    body <- httr2::req_get_body(req)
+    if (path == "/account") return(r64_json(list(ok = TRUE, account_id = "account-7")))
+    r64_json(list(ok = TRUE, setting = "program-check", value = body$value, account_change = list(
+      format = "verdifax.account-change.v1", action = "setting.program_check", decided_by = "owner", value = body$value,
+      owner_signature = c(list(public_key = .r64_public_key), body$owner_signature))))
+  }
+  for (value in c("required", "not_required")) {
+    sent <- r64_capture(verdifax_set_account_setting(r64_client(TRUE), "program-check", value), respond)
+    expect_identical(sent[[2]]$path, "/account/settings/program-check")
+    expect_true(prog_owner_verifies(sent[[2]]$body$owner_signature, "setting.program_check", value))
+  }
+  expect_error(verdifax_set_account_setting(r64_client(TRUE), "program-check", "blocked", account_id = "account-7"))
+})
