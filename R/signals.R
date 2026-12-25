@@ -236,8 +236,15 @@
 #'   entry carries `signoff_target` and a receipt context `response_target`,
 #'   each `within` (seconds), `compare` (`"first_signoff"`,
 #'   `"first_approval"` or `"decision_in_force"`) and `notice` (`"event"`,
-#'   `"head"` or `"both"`). Any kind this version does not know is passed
-#'   through unchanged.
+#'   `"head"` or `"both"`). A `run.sealed` entry carries `rules_at_seal`
+#'   only when the account's hardware requirement or program check changed,
+#'   or the program record the run named was revoked, while the run was in
+#'   flight: `hardware` and `program_check` are both present whenever the
+#'   field is, each with `value` and `source` (`"account"`, `"default"` or
+#'   `"server"`), and state the rules in force when the run was sealed;
+#'   `program_record` is present only with the value `"revoked"`. The run's
+#'   own record still states the rules it started with. Any kind this
+#'   version does not know is passed through unchanged.
 #'
 #'   When the page reaches the feed's end it also holds `head`, Verdifax's
 #'   statement of the feed's highest event: `format`

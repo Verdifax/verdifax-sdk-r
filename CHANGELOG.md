@@ -1,3 +1,7 @@
+# verdifax 1.23.0
+
+* **Rules in force at the seal.** The entry of a `run.sealed` feed event carries `rules_at_seal`, present only when the account's hardware requirement or program check changed, or the program record the run named was revoked, while the run was in flight. `hardware` and `program_check` are both present whenever the field is, each with its `value` and `source` (`"account"`, `"default"` or `"server"`), and state the rules in force when the run was sealed; `program_record` is present only with the value `"revoked"`. The run's own record still states the rules it started with. The feed is read as the server sends it, so `verdifax_get_signals()` returns the entry with the field unchanged.
+
 # verdifax 1.22.0
 
 * **The account's own program list.** `verdifax_register_account_program(client, program_id, program_version, program_hash, hardware_class, routes)` adds a program record to the account's list, `verdifax_revoke_account_program(client, record_hash)` revokes one and `verdifax_list_account_programs(client)` reads the list and the account's program check. The owner key's request key signs `program.registered` or `program.revoked` over the record's hash, which the client computes (`verdifax_program_record_hash()`, the server's `registry.RecordHash`) and checks against the server's answer.
