@@ -768,7 +768,8 @@ verdifax_attest <- function(client,
 #' equality, the canonical seal of the pipeline output. Bundle hash
 #' differences are surfaced in `diff$differing_fields` as
 #' informational metadata (server-observed timing variation). A request
-#' the policy refuses, or a later check halts, is compared the same way:
+#' the policy or the account's program check refuses, or a later check
+#' halts, is compared the same way:
 #' each refused run's row carries its sealed `receipt`, and two identical
 #' refusals are deterministic. When neither run sealed a record,
 #' `diff$reason` says why there is no verdict.

@@ -193,7 +193,10 @@ verdifax_job <- function(client, job_id) {
 #' and the step before it stays the one the next step follows. A step whose
 #' run failed (a 422 that carries no stored deny, halt or attestation-gap
 #' receipt, whatever stage it names) is not recorded: the server gives the
-#' step back, so send it again under the same step id.
+#' step back, so send it again under the same step id. A step the account's
+#' program check refused is recorded as any refused step is, and may also be
+#' sent again under the same step id while no other step follows it; the
+#' later run then takes its place in the map.
 #'
 #' @param job A job from `verdifax_job()`.
 #' @param step_id 1 to 128 letters, digits, dots, underscores, colons or

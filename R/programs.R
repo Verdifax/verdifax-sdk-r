@@ -6,9 +6,10 @@
 .ACCOUNT_PROGRAMS_REVOKE_PATH <- "/account/programs/revoke"
 .PROGRAM_REGISTERED_CHANGE <- "program.registered"
 .PROGRAM_REVOKED_CHANGE <- "program.revoked"
-# SEV_SNP_VM: a run of the program must carry a verified hardware report.
-# NONE_DEVELOPMENT: a run may run with or without hardware. TPM2_PHYSICAL is
-# registered but refused at run time until it is attestable.
+# SEV_SNP_VM: the program runs only on a server that can make hardware
+# reports; whether a run must carry a verified one is the account's hardware
+# requirement. NONE_DEVELOPMENT: a run may run with or without hardware.
+# TPM2_PHYSICAL is registered but refused at run time until it is attestable.
 .PROGRAM_HARDWARE_CLASSES <- c("SEV_SNP_VM", "NONE_DEVELOPMENT", "TPM2_PHYSICAL")
 .PROGRAM_MAX_VERSION_BYTES <- 64
 .PROGRAM_MAX_ROUTES <- 256
@@ -97,9 +98,11 @@ verdifax_program_record_hash <- function(program_id, program_version, program_ha
 #' @param program_version The owner's label for this version, 1 to 64 bytes.
 #' @param program_hash 64 lowercase hex characters: the SHA-256 of the
 #'   program's content as the owner defines it.
-#' @param hardware_class `"SEV_SNP_VM"` (a run must carry a verified
-#'   hardware report), `"NONE_DEVELOPMENT"` (with or without) or
-#'   `"TPM2_PHYSICAL"` (refused at run time until attestable).
+#' @param hardware_class `"SEV_SNP_VM"` (the program runs only on a server
+#'   that can make hardware reports; the account's hardware requirement
+#'   decides whether a run must carry one), `"NONE_DEVELOPMENT"` (with or
+#'   without hardware) or `"TPM2_PHYSICAL"` (refused at run time until
+#'   attestable).
 #' @param routes The routes the program may run on, 1 to 256, each once.
 #'
 #' @return Parsed API response list with `ok`, `record` (with

@@ -243,7 +243,10 @@
 #'   field is, each with `value` and `source` (`"account"`, `"default"` or
 #'   `"server"`), and state the rules in force when the run was sealed;
 #'   `program_record` is present only with the value `"revoked"`. The run's
-#'   own record still states the rules it started with. Any kind this
+#'   own record still states the rules it started with. From verifier
+#'   v0.52.0's server release on, the receipt of a refused, halted or failed
+#'   run carries `rules_at_seal` the same way, in its `receipt_context`. Any
+#'   kind this
 #'   version does not know is passed through unchanged.
 #'
 #'   When the page reaches the feed's end it also holds `head`, Verdifax's

@@ -118,7 +118,8 @@
 #'   `value` (`"required"`, `"not_required"` or `"required:"` with platforms)
 #'   and `source` (`"account"` when the owner chose it, `"default"` when the
 #'   owner has not, `"server"` when the server requires hardware for every
-#'   run), and `skip_gaps_after_clean_handoff`, `"allowed"` or `"blocked"`.
+#'   run except a determinism check), and `skip_gaps_after_clean_handoff`,
+#'   `"allowed"` or `"blocked"`.
 #'
 #' @export
 verdifax_get_account <- function(client) {
@@ -252,7 +253,9 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #' hardware report: `"required"` (a run whose hardware report fails halts with
 #' no record, leaving only its sealed failure receipt), `"not_required"` (such a run seals without one, and its
 #' record says so) or `"required:aws-sev-snp"` (required, and only from that
-#' platform). Each run's record discloses the requirement it ran under.
+#' platform). Each run's record discloses the requirement it ran under. A
+#' determinism check is the exception: it takes no hardware report, whatever
+#' the requirement, and its records disclose no hardware requirement.
 #' While `"skip-gaps-after-clean-handoff"` is `"allowed"`, the account skips
 #' its restore gaps after a handoff that lost nothing (the machine that
 #' stopped did so in order, and the restored database holds every place it
@@ -260,7 +263,8 @@ verdifax_set_account_time_zone <- function(client, time_zone) {
 #' gap after every restore.
 #' `"program-check"` decides whether a run of the account must name an active
 #' record of its own program list (`verdifax_register_account_program()`):
-#' `"required"` (any other run is refused before transport, with no record)
+#' `"required"` (any other run is refused before transport, leaving only its
+#' sealed deny receipt)
 #' or `"not_required"` (a run takes its program as stated, and its record
 #' says so). An account that has not chosen follows the server; production's
 #' default is `"required"`.
