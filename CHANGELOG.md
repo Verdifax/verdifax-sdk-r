@@ -1,3 +1,7 @@
+# verdifax 1.23.2
+
+* **Version only.** Every call and every line of text is as in 1.23.1. The four SDKs move together, and the Go SDK's 1.23.2 corrects its package documentation.
+
 # verdifax 1.23.1
 
 * **Text only.** Every call behaves as in 1.23.0. This release corrects the README and the help text for what the server does today.
