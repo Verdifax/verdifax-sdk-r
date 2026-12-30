@@ -283,6 +283,19 @@ test_that("every allowed name character is accepted", {
   expect_true(verdifax:::.check_job_name(strrep("a", 128), "job_id"))
 })
 
+test_that("a job block that carries the server's own blocked_attempt_hash is refused without a request", {
+  # The server states it when a refused step is sent again (verifier
+  # v0.53.0's server release); a sealed job block copied into a request
+  # never reaches the server.
+  sent <- capture({
+    expect_error(
+      run_attest(unsigned_client(), list(job_id = "j", step_id = "s", blocked_attempt_hash = .hash_a)),
+      "stated by the server"
+    )
+  })
+  expect_length(sent, 0)
+})
+
 test_that("a malformed job block is refused without a request", {
   sent <- capture({
     expect_error(run_attest(unsigned_client(), "loan-1"), "named list")

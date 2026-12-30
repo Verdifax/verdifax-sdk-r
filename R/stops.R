@@ -9,7 +9,7 @@
 # progress finish and the stop record counts them. A stop touches no key.
 # Each stop and each lift is sealed in the account's signal feed as
 # account.stopped or account.resumed, a verdifax.account-stop.v1 record.
-# Reading those records needs verdifax-verify v0.38.0 or later.
+# verdifax-verify reads those records since v0.38.0; use its latest release.
 
 .ACCOUNT_STOP_PATH <- "/account/stop"
 .ACCOUNT_RESUME_PATH <- "/account/resume"

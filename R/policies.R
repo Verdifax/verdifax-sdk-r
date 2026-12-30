@@ -233,8 +233,8 @@
 #' `policy_context$data_use`. Verdifax seals the declaration as made, in the
 #' policy inputs and in its own `data_use` field of the run's record or
 #' receipt, and a rule's `data_use` condition can test it. Verdifax does not
-#' check it, and sealing it says nothing about whether it is right. Reading
-#' it needs `verdifax-verify` v0.38.0 or later.
+#' check it, and sealing it says nothing about whether it is right.
+#' `verdifax-verify` reads it since v0.38.0; use its latest release.
 #'
 #' A code is lowercase letters, digits, dots, underscores, colons and
 #' hyphens, starting with a letter or digit, at most 64 characters, so no

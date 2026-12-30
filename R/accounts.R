@@ -664,7 +664,9 @@ verdifax_export_account_runs_csv <- function(client, from = NULL, to = NULL, job
 #'   deleted step's own links, `previous_record_hashes` and
 #'   `external_previous` (lists of 64-char hex hashes, each sorted and
 #'   distinct) and `final` (`TRUE` for the job's final step), each left out
-#'   when empty or false. A tombstone written before carries none. The call stops
+#'   when empty or false, and `blocked_attempt_hash`, the receipt hash of the
+#'   program refusal the deleted step was sent again after, left out when it
+#'   was not sent again after one. A tombstone written before carries none. The call stops
 #'   with an error when the tombstone does not carry the `run_id`, the `record_hash`,
 #'   `decided_by` `"owner"` and the `owner_signature` that were sent, with
 #'   `public_key` the client's request key.

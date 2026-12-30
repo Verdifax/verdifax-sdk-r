@@ -819,6 +819,22 @@ test_that("an event whose entry was deleted is read with its entry NULL and its 
   final = TRUE
 )
 
+test_that("delete_run returns the blocked attempt of a deleted step that was sent again", {
+  need_sodium()
+  links <- list(ends = "record", blocked_attempt_hash = strrep("9", 64))
+  with_links <- function(record) {
+    record$job_id <- "loan-17"
+    record$step_id <- "score"
+    record$job_links <- links
+    record
+  }
+  capture(
+    result <- verdifax_delete_run(signed_owner_client(), 42, .record_hash, account_id = "account-7"),
+    function(req) sealed_reply(req, with_links)
+  )
+  expect_identical(result$run_deletion$job_links, links)
+})
+
 test_that("delete_run returns the tombstone's job_links intact, and a tombstone without them", {
   need_sodium()
   for (links in list(.job_links, list(previous_record_hashes = list(strrep("4", 64))), NULL)) {

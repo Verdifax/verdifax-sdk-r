@@ -52,6 +52,15 @@
   if (!is.list(job) || is.null(names(job))) {
     .invalid("job must be a named list", call. = FALSE)
   }
+  # The server states this field of a sealed job block when a refused step is
+  # sent again; a request never carries it.
+  if ("blocked_attempt_hash" %in% names(job)) {
+    .invalid(
+      "job blocked_attempt_hash is stated by the server when a refused step is sent again, ",
+      "and cannot be sent",
+      call. = FALSE
+    )
+  }
   unknown <- setdiff(names(job), .JOB_BLOCK_FIELDS)
   if (length(unknown) > 0) {
     .invalid("job has an unknown field: ", paste(unknown, collapse = ", "), call. = FALSE)

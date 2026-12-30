@@ -1,3 +1,10 @@
+# verdifax 1.24.0
+
+* **A refusal that was sent again stays in its job.** From verifier v0.53.0's server release on, when a job step is sent again after the account's program check refused it, the server seals the refusal's receipt hash in the later run's job block as `blocked_attempt_hash`, whether or not the later step named the refusal. `verdifax-verify --job` then fails a job folder that lacks the refusal. `verdifax_job_step()` sends what it sent before.
+* **Only the server states it.** A job block that carries `blocked_attempt_hash` is refused before anything is sent, with a message that says so, and the server refuses a request that sends it.
+* **Deleted steps.** A deleted step's tombstone keeps `blocked_attempt_hash` in its `job_links`, and `verdifax_delete_run()` returns it as sent.
+* **Which verifier.** The README and the reference text now say to use the latest release of `verdifax-verify` where they named an older one as enough. v0.52.0 and earlier refuse a record that carries `blocked_attempt_hash`.
+
 # verdifax 1.23.2
 
 * **Version only.** Every call and every line of text is as in 1.23.1. The four SDKs move together, and the Go SDK's 1.23.2 corrects its package documentation.

@@ -197,7 +197,8 @@
 #'   carries no approval.
 #'
 #'   Round 64 kinds, each emitted only for an account that turned its
-#'   feature on, need `verdifax-verify` v0.38.0 or later. An
+#'   feature on, are read by `verdifax-verify` since v0.38.0; use its latest
+#'   release. An
 #'   `account.stopped` or `account.resumed` entry is a
 #'   `verdifax.account-stop.v1` record: `format`, `action` (`"stop"` or
 #'   `"resume"`), `decided_by` (`"owner"` or `"verdifax_admin"`), `key_id`
